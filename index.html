@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v22/11-A',
+  versao: 'v27/11-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -16094,7 +16094,7 @@ const ETIQ_MODELOS=[
   {id:'100x30',nome:'100 × 30 mm — larga (1 coluna)',w:100,h:30,cols:1},
   {id:'100x50',nome:'100 × 50 mm — caixa/volume (1 coluna)',w:100,h:50,cols:1},
 ];
-let ETIQ={modelo:'50x30', sel:{}, q:'', folha:false, gapX:0, gapY:0, offX:0, offY:0, fs:{}, codBarras:true, atacado:false};
+let ETIQ={modelo:'50x30', sel:{}, q:'', folha:false, gapX:0, gapY:0, offX:0, offY:0, esp:{}, fs:{}, codBarras:true, atacado:false};
 // Fonte da verdade da config de etiquetas: d.etiqCfg (vai no blob __config e SINCRONIZA entre computadores).
 // localStorage é só um cache local para carregar rápido antes da nuvem responder.
 function etiqStoreLoad(){ let s=null;
@@ -16106,15 +16106,160 @@ function etiqHydrate(){ const s=etiqStoreLoad();
   ['folha','gapX','gapY','offX','offY'].forEach(k=>{ if(s[k]!=null) ETIQ[k]=s[k]; });
   ETIQ.codBarras = (s.codBarras!=null) ? (s.codBarras!==false) : true;   // padrão: mostra o código de barras
   ETIQ.atacado = (s.atacado===true);   // padrão: só o preço de venda; ligado, mostra também o preço de atacado
-  ETIQ.fs=(s.fs&&typeof s.fs==='object')?s.fs:(ETIQ.fs||{}); }
+  ETIQ.fs=(s.fs&&typeof s.fs==='object')?s.fs:(ETIQ.fs||{});
+  ETIQ.esp=(s.esp&&typeof s.esp==='object')?s.esp:(ETIQ.esp||{}); }   // v27/11-A: espaçamento por tamanho de etiqueta
 (function(){ try{ etiqHydrate(); }catch(e){window.__es&&__es(e)} })();
 function etiqModeloSet(v){ if(v) ETIQ.modelo=v; etiqPersist(); viewEtiquetas(); }
-function etiqPersist(){ const payload={modelo:ETIQ.modelo, folha:!!ETIQ.folha,gapX:+ETIQ.gapX||0,gapY:+ETIQ.gapY||0,offX:+ETIQ.offX||0,offY:+ETIQ.offY||0,codBarras:ETIQ.codBarras!==false,atacado:ETIQ.atacado===true,fs:ETIQ.fs||{}};
+function etiqPersist(){ const payload={modelo:ETIQ.modelo, folha:!!ETIQ.folha,gapX:+ETIQ.gapX||0,gapY:+ETIQ.gapY||0,offX:+ETIQ.offX||0,offY:+ETIQ.offY||0,codBarras:ETIQ.codBarras!==false,atacado:ETIQ.atacado===true,fs:ETIQ.fs||{},esp:ETIQ.esp||{}};
   try{ localStorage.setItem(LSK('etiq_cfg'), JSON.stringify(payload)); }catch(e){window.__es&&__es(e)}
   try{ const d=DB._load(); d.etiqCfg=payload; try{ nuvemConfMarcar(d.etiqCfg); }catch(e){window.__es&&__es(e)} DB._persist(); }catch(e){window.__es&&__es(e)} }
-function etiqCfg(){ return { folha:!!ETIQ.folha, gapX:+ETIQ.gapX||0, gapY:+ETIQ.gapY||0, offX:+ETIQ.offX||0, offY:+ETIQ.offY||0 }; }
-function etiqCfgSet(k,v){ if(k==='folha') ETIQ.folha=!!v; else ETIQ[k]=Math.max(0,+v||0); etiqPersist(); viewEtiquetas(); }
 function etiqModelo(){ return ETIQ_MODELOS.find(x=>x.id===ETIQ.modelo)||ETIQ_MODELOS[3]; }
+/* ===== v27/11-A — ALINHAMENTO DA ETIQUETA =====
+   1) O espaçamento passa a ser guardado POR TAMANHO de etiqueta (antes era um só para todos os modelos).
+   2) Rolo térmico: dá para fixar o tamanho da página enviada à impressora (largura do papel × altura). Com a página do mesmo
+      tamanho do papel configurado na impressora, "ajustar à página" e "100%" dão o mesmo resultado — nada sai reduzido.
+   3) Margens aceitam valor negativo (impressora que começa a imprimir depois da borda da etiqueta).
+   4) PÁGINA DE TESTE com régua em milímetros + cálculo do alinhamento a partir das marcas lidas (sem tentativa e erro). */
+function etiqEspNum(v,lo,hi){ v=+v; return isFinite(v)?Math.round(Math.min(hi,Math.max(lo,v))*100)/100:0; }
+function etiqEsp(m){ m=m||etiqModelo(); const e=(ETIQ.esp&&ETIQ.esp[m.id])||null; const s=e||ETIQ;
+  return { gapX:etiqEspNum(s.gapX,0,60), gapY:etiqEspNum(s.gapY,0,60), offX:etiqEspNum(s.offX,-15,80), offY:etiqEspNum(s.offY,-15,80), papelW:e?etiqEspNum(e.papelW,0,400):0, papelH:e?etiqEspNum(e.papelH,0,400):0, proprio:!!e }; }
+function etiqEspGravar(m, v){ m=m||etiqModelo(); ETIQ.esp=(ETIQ.esp&&typeof ETIQ.esp==='object')?ETIQ.esp:{};
+  /* os outros tamanhos ficam com o que já usavam (antes o espaçamento era compartilhado) */
+  const ant={gapX:etiqEspNum(ETIQ.gapX,0,60), gapY:etiqEspNum(ETIQ.gapY,0,60), offX:etiqEspNum(ETIQ.offX,-15,80), offY:etiqEspNum(ETIQ.offY,-15,80), papelW:0, papelH:0};
+  ETIQ_MODELOS.forEach(x=>{ if(x.id!==m.id && !ETIQ.esp[x.id]) ETIQ.esp[x.id]=Object.assign({},ant); });
+  const a=etiqEsp(m); const n=Object.assign({gapX:a.gapX,gapY:a.gapY,offX:a.offX,offY:a.offY,papelW:a.papelW,papelH:a.papelH}, v||{});
+  const g=ETIQ.esp[m.id]={gapX:etiqEspNum(n.gapX,0,60), gapY:etiqEspNum(n.gapY,0,60), offX:etiqEspNum(n.offX,-15,80), offY:etiqEspNum(n.offY,-15,80), papelW:etiqEspNum(n.papelW,0,400), papelH:etiqEspNum(n.papelH,0,400)};
+  /* espelho nos campos antigos: um computador que ainda não atualizou continua imprimindo com os mesmos números */
+  ETIQ.gapX=g.gapX; ETIQ.gapY=g.gapY; ETIQ.offX=Math.max(0,g.offX); ETIQ.offY=Math.max(0,g.offY); return g; }
+function etiqCfg(){ const e=etiqEsp(); return { folha:!!ETIQ.folha, gapX:e.gapX, gapY:e.gapY, offX:e.offX, offY:e.offY, papelW:e.papelW, papelH:e.papelH }; }
+function etiqCfgSet(k,v){ if(k==='folha') ETIQ.folha=!!v; else { const o={}; o[k]=+v||0; etiqEspGravar(null,o); } etiqPersist(); viewEtiquetas(); }
+/* tamanho da página do rolo: o informado; senão, o calculado pelas margens e espaços (como sempre foi) */
+function etiqPagina(m,cfg){ m=m||etiqModelo(); cfg=cfg||etiqCfg(); const autoW=Math.max(0,cfg.offX)+m.cols*m.w+(m.cols-1)*cfg.gapX, autoH=Math.max(0,cfg.offY)+m.h+cfg.gapY;
+  return { w:(cfg.papelW>0?cfg.papelW:autoW), h:(cfg.papelH>0?cfg.papelH:autoH), autoW:Math.round(autoW*100)/100, autoH:Math.round(autoH*100)/100 }; }
+function etiqNumBR(v){ return (''+(Math.round((+v||0)*100)/100)).replace('.',','); }
+function etiqEspResumo(){ const c=etiqCfg(); return 'espaço H <b>'+etiqNumBR(c.gapX)+'</b> · V <b>'+etiqNumBR(c.gapY)+'</b> · marg. esq. <b>'+etiqNumBR(c.offX)+'</b> · sup. <b>'+etiqNumBR(c.offY)+'</b> mm'+((!c.folha&&c.papelW>0)?(' · papel <b>'+etiqNumBR(c.papelW)+'</b> mm'):''); }
+/* largura de papel sugerida quando nada foi informado: as etiquetas + 2,5 mm entre colunas + 1,5 mm de borda de cada lado (padrão de mercado) */
+function etiqPapelSugerido(m,cfg){ const pg=etiqPagina(m,cfg); return Math.ceil(Math.max(pg.autoW, m.cols*m.w+(m.cols-1)*2.5+3)); }
+/* ---------- página de teste ---------- */
+function etiqTesteRegua(doc, m, cfg, pw, ph, y0){ const stepX=m.w+cfg.gapX; const ox=cfg.offX, oy=y0+cfg.offY;
+  const yR=Math.round((oy+m.h*0.58)*10)/10; let xV=ox+(m.cols>1?stepX:0)+m.w*0.5; if(!(xV>4 && xV<pw-4)) xV=pw/2; xV=Math.round(xV);
+  doc.setDrawColor(0); doc.setTextColor(0); doc.setFont('helvetica','bold');
+  /* régua horizontal: zero na borda esquerda da PÁGINA */
+  doc.setLineWidth(0.13); doc.line(0,yR,pw,yR);
+  for(let x=0;x<=Math.floor(pw);x++){ const t=(x%10===0)?2.7:((x%5===0)?1.9:1.1); doc.line(x,yR,x,yR-t);
+    if(x%5===0 && Math.abs(x-xV)>2.4){ doc.setFontSize(x%10===0?5.6:4.6); const tx=String(x); const xt=(x===0)?0.25:x; doc.text(tx, xt, yR-3.1, {align:(x===0?'left':'center')}); } }
+  /* régua vertical: zero na borda de cima da PÁGINA */
+  doc.line(xV,y0,xV,y0+ph);
+  for(let y=0;y<=Math.floor(ph);y++){ const t=(y%10===0)?2.7:((y%5===0)?1.9:1.1); doc.line(xV,y0+y,xV+t,y0+y);
+    if(y%5===0 && !((y0+y)>yR-4.4 && (y0+y)<yR+1.0)){ doc.setFontSize(y%10===0?5.6:4.6); doc.text(String(y), xV+3.2, y0+y+(y===0?1.9:0.75)); } }
+  return {yR, xV}; }
+function etiqTesteContorno(doc, m, x, y, txt){ doc.setDrawColor(0); doc.setLineWidth(0.18); doc.rect(x+0.3, y+0.3, m.w-0.6, m.h-0.6);
+  doc.setFont('helvetica','bold'); doc.setFontSize(5.2); doc.setTextColor(0); doc.text(txt, x+1.1, y+m.h-1.2); }
+function etiqTesteDoc(J, m, cfg){ const stepX=m.w+cfg.gapX, stepY=m.h+cfg.gapY;
+  if(cfg.folha){ const PH=297, PW=210; const rowsPP=Math.max(1, Math.floor((PH - cfg.offY + cfg.gapY)/stepY)); const doc=new J({orientation:'portrait', unit:'mm', format:'a4'});
+    for(let r=0;r<rowsPP;r++) for(let c=0;c<m.cols;c++) etiqTesteContorno(doc, m, cfg.offX+c*stepX, cfg.offY+r*stepY, (r+1)+'.'+(c+1));
+    etiqTesteRegua(doc, m, cfg, PW, PH, 0); return doc; }
+  const pg=etiqPagina(m,cfg); const ori=pg.w>=pg.h?'landscape':'portrait'; const doc=new J({orientation:ori, unit:'mm', format:[pg.w,pg.h]});
+  for(let r=0;r<3;r++){ if(r>0) doc.addPage([pg.w,pg.h], ori);
+    for(let c=0;c<m.cols;c++) etiqTesteContorno(doc, m, cfg.offX+c*stepX, cfg.offY, (c===0?('LINHA '+(r+1)):String(c+1)));
+    etiqTesteRegua(doc, m, cfg, pg.w, pg.h, 0); }
+  return doc; }
+function etiqTestePdf(){ try{ etiqCfgAplicarAberto(); }catch(e){} const J=window.jspdf&&window.jspdf.jsPDF; if(!J){ toast('Biblioteca de PDF indisponível — recarregue a página com a internet ligada','err'); return; }
+  const m=etiqModelo(); let cfg=etiqCfg(); let fixou=0;
+  /* rolo: a largura da página fica FIXA durante a calibração — se mudasse a cada ajuste, impressora que centraliza a página deslocaria tudo de novo */
+  if(!cfg.folha && !(cfg.papelW>0)){ fixou=etiqPapelSugerido(m,cfg); etiqEspGravar(m,{papelW:fixou}); etiqPersist(); cfg=etiqCfg(); const el=document.getElementById('et-papelW'); if(el) el.value=fixou; }
+  const doc=etiqTesteDoc(J,m,cfg); doc.save('etiqueta-TESTE-'+m.id+'-'+today()+'.pdf');
+  toast('Página de teste gerada'+(fixou?(' · largura do papel fixada em '+etiqNumBR(fixou)+' mm (corrija se o seu rolo for diferente)'):'')+' — imprima do mesmo jeito que imprime as etiquetas','ok'); }
+/* ---------- cálculo do alinhamento pelas marcas lidas na página de teste (função pura, testável) ----------
+   L = { a1,b1: início/fim da 1ª etiqueta na régua horizontal · a2: início da 2ª · v1,vb: topo/fim na régua vertical ·
+         v3: topo na 3ª linha (rolo) · v2: topo da etiqueta de baixo (folha A4) } — qualquer um pode vir null. */
+function etiqCalCalcular(m, cfg, L){ const r1=v=>Math.round(v*10)/10; const av=[]; const out={gapX:cfg.gapX, gapY:cfg.gapY, offX:cfg.offX, offY:cfg.offY, papelW:cfg.papelW, papelH:cfg.papelH};
+  const tem=k=>L[k]!=null && isFinite(L[k]); let escX=1, escY=1;
+  if(!tem('a1')&&!tem('b1')&&!tem('v1')&&!tem('vb')) return {ok:false, erro:'Digite as marcas da régua que aparecem na borda da etiqueta (pelo menos a horizontal ou a vertical).'};
+  /* escala da impressão: sai de qualquer régua em que o começo E o fim da etiqueta foram lidos (vale para as duas direções) */
+  let spanX=null, spanY=null;
+  if(tem('a1')&&tem('b1')){ spanX=L.b1-L.a1; if(!(spanX>m.w*0.6 && spanX<m.w*1.8)) return {ok:false, erro:'Régua horizontal: a etiqueta tem '+m.w+' mm de largura, mas as marcas informadas dão '+etiqNumBR(r1(spanX))+' mm. Confira o começo e o fim da 1ª etiqueta.'}; escX=m.w/spanX; }
+  if(tem('v1')&&tem('vb')){ spanY=L.vb-L.v1; if(!(spanY>m.h*0.6 && spanY<m.h*1.8)) return {ok:false, erro:'Régua vertical: a etiqueta tem '+m.h+' mm de altura, mas as marcas informadas dão '+etiqNumBR(r1(spanY))+' mm. Confira o topo e o fim.'}; escY=m.h/spanY; }
+  if(spanX==null && spanY!=null) escX=escY; if(spanY==null && spanX!=null) escY=escX;
+  if(tem('a1')||tem('b1')){ const larg=m.w/escX;   /* quanto a etiqueta ocupa na régua */
+    const ini=tem('a1')?L.a1:(L.b1-larg); out.offX=r1(ini+(larg-m.w)/2);
+    if(m.cols>1 && tem('a2')){ const passo=L.a2-ini; if(!(passo>=larg*0.92 && passo<larg*1.8)) return {ok:false, erro:'Régua horizontal: a 2ª etiqueta não pode começar na marca '+etiqNumBR(L.a2)+' se a 1ª começa em '+etiqNumBR(r1(ini))+' (a etiqueta tem '+m.w+' mm). Confira a leitura.'};
+      out.gapX=r1(Math.max(0, passo-m.w)); } }   /* o passo entre colunas é o que a régua mostrou */
+  if(tem('v1')||tem('vb')){ const alt=m.h/escY; const topo=tem('v1')?L.v1:(L.vb-alt); out.offY=r1(topo+(alt-m.h)/2); }
+  if(!cfg.folha){
+    /* rolo: mudar a margem superior não pode mudar o avanço do papel (altura da página) — compensa no espaço vertical */
+    if(!(cfg.papelH>0)){ const d=Math.max(0,out.offY)-Math.max(0,cfg.offY); out.gapY=r1(Math.max(0, cfg.gapY-d)); }
+    if(tem('v3')&&tem('v1')){ const d=(L.v3-L.v1)/2;   /* quanto cada linha "anda" em relação à anterior */
+      if(Math.abs(d)>=0.15){ if(Math.abs(d)>6) return {ok:false, erro:'Régua vertical: a diferença entre a 1ª e a 3ª linha ('+etiqNumBR(r1(L.v3-L.v1))+' mm) é grande demais para ser ajuste fino. Confira a leitura.'};
+        if(cfg.papelH>0) out.papelH=r1(Math.max(m.h, cfg.papelH+d)); else out.gapY=r1(Math.max(0, out.gapY+d));
+        av.push('As linhas estavam "andando" '+etiqNumBR(r1(Math.abs(d)))+' mm a cada linha: o avanço do papel foi '+(d>0?'aumentado':'reduzido')+' nessa medida. Se a sua impressora tem sensor de espaço (gap), calibre o sensor nela — com o sensor funcionando as linhas não andam.'); } }
+  } else if(tem('v2')&&tem('v1')){ const passo=L.v2-L.v1; if(!(passo>=(m.h/escY)*0.92 && passo<(m.h/escY)*1.8)) return {ok:false, erro:'Régua vertical: a etiqueta de baixo não pode começar na marca '+etiqNumBR(L.v2)+' se a de cima começa em '+etiqNumBR(L.v1)+'. Confira a leitura.'}; out.gapY=r1(Math.max(0, passo-m.h)); }
+  const esc=(Math.abs(1-escX)>=Math.abs(1-escY))?escX:escY; const fora=Math.abs(1-esc)>0.025; const pct=Math.round(Math.abs(1-esc)*100);
+  const ocupou=(spanX!=null)?('a etiqueta de '+m.w+' mm ocupou '+etiqNumBR(r1(spanX))+' mm da régua'):((spanY!=null)?('a etiqueta de '+m.h+' mm de altura ocupou '+etiqNumBR(r1(spanY))+' mm da régua'):'');
+  const comoCorrigir='na janela de impressão escolha o papel do rolo e a escala 100% ("Tamanho real", sem "Ajustar à página")'+(cfg.folha?'':'; se não houver essa opção, preencha "Largura do papel" e "Altura da página" com o tamanho do papel configurado na impressora e deixe o espaço vertical em 0');
+  if(!cfg.folha && out.papelW>0){ const nec=Math.max(0,out.offX)+m.cols*m.w+(m.cols-1)*out.gapX; if(nec>out.papelW+0.05){
+      /* impressão fora de escala E etiquetas caindo fora da página: não há margem que resolva — primeiro o tamanho */
+      if(fora) return {ok:false, escala:esc, erro:'A impressão está saindo '+pct+'% '+(esc<1?'MENOR':'MAIOR')+' que o tamanho real: '+ocupou+'. Enquanto isso não for corrigido não dá para alinhar. Faça assim: '+comoCorrigir+'. Depois imprima a página de teste de novo.'};
+      const novo=Math.ceil(nec*10)/10; av.push('As etiquetas ocupam '+etiqNumBR(novo)+' mm e a largura do papel estava em '+etiqNumBR(out.papelW)+' mm: a largura foi aumentada. Imprima a página de teste de novo para conferir.'); out.papelW=novo; } }
+  if(fora) av.push('A impressão está saindo '+pct+'% '+(esc<1?'MENOR':'MAIOR')+' que o tamanho real ('+ocupou+'). As posições foram acertadas mesmo assim, mas as letras saem '+(esc<1?'menores':'maiores')+'. Para corrigir de vez: '+comoCorrigir+'.');
+  return {ok:true, esp:out, avisos:av, escX, escY}; }
+function etiqCalNum(id){ const el=document.getElementById(id); if(!el) return null; const t=((el.value||'')+'').trim().replace(',','.'); if(t==='') return null; const v=parseFloat(t); return isFinite(v)?v:null; }
+let _etiqCalMsg='';
+function etiqCalAplicar(){ try{ etiqCfgAplicarAberto(); }catch(e){} const m=etiqModelo(); const cfg=etiqCfg();
+  const L={a1:etiqCalNum('et-cal-a1'), b1:etiqCalNum('et-cal-b1'), a2:etiqCalNum('et-cal-a2'), v1:etiqCalNum('et-cal-v1'), vb:etiqCalNum('et-cal-vb'), v3:etiqCalNum('et-cal-v3'), v2:etiqCalNum('et-cal-v2')};
+  const r=etiqCalCalcular(m,cfg,L); const box=document.getElementById('et-cal-msg');
+  if(!r.ok){ if(box) box.innerHTML='<div style="color:var(--neg);font-weight:600">'+esc(r.erro)+'</div>'; toast(r.erro,'err'); return; }
+  etiqEspGravar(m, r.esp); etiqPersist(); const e=etiqEsp(m);
+  _etiqCalMsg='<div style="color:var(--pos);font-weight:700">✓ Medidas aplicadas: margem esquerda '+etiqNumBR(e.offX)+' · espaço entre colunas '+etiqNumBR(e.gapX)+' · margem superior '+etiqNumBR(e.offY)+' · espaço vertical '+etiqNumBR(e.gapY)+' mm.</div>'
+    +'<div>Imprima a página de teste mais uma vez: o contorno deve cair em cima da borda de cada etiqueta. Se cair, está pronto.</div>'
+    +r.avisos.map(a=>'<div style="color:#b45309;margin-top:4px">⚠ '+esc(a)+'</div>').join('');
+  try{ logAcao('Etiqueta calibrada', m.w+'×'+m.h+' mm · marg. esq. '+etiqNumBR(e.offX)+' · H '+etiqNumBR(e.gapX)+' · sup. '+etiqNumBR(e.offY)+' · V '+etiqNumBR(e.gapY)); }catch(x){}
+  /* a janela relê os campos ao redesenhar: eles precisam mostrar os valores novos antes disso */
+  [['et-gapX',e.gapX],['et-gapY',e.gapY],['et-offX',e.offX],['et-offY',e.offY],['et-papelW',e.papelW>0?e.papelW:''],['et-papelH',e.papelH>0?e.papelH:'']].forEach(x=>{ const el=document.getElementById(x[0]); if(el) el.value=x[1]; });
+  etiqConfigModal('espaco'); toast('Alinhamento da etiqueta '+m.w+'×'+m.h+' ajustado','ok'); }
+
+/* ---------- janela "Configurar espaçamento" ---------- */
+function etiqEspacoBodyHTML(){ const m=etiqModelo(); const c=etiqCfg(); const pg=etiqPagina(m,c); const rolo=!c.folha;
+  const cal=(id,rot)=>`<div class="field" style="margin:0"><label style="font-size:11.5px;line-height:1.3">${rot}</label><input id="${id}" type="text" inputmode="decimal" autocomplete="off" placeholder="ex.: 2,5"></div>`;
+  const msg=_etiqCalMsg; _etiqCalMsg='';
+  return `<p class="t-mut" style="font-size:12.5px;margin-bottom:12px;line-height:1.5">Estes valores valem para a etiqueta <b>${m.w}×${m.h} mm</b> — cada tamanho guarda o seu. Para acertar de uma vez, sem tentativa e erro, use a <b>página de teste</b> no quadro amarelo.</p>
+      <div class="field"><label>Modo de impressão</label><select id="et-folha" onchange="etiqCfgAplicarAberto();etiqConfigModal('espaco')">
+        <option value="rolo" ${rolo?'selected':''}>Rolo térmico (uma linha de etiquetas por página)</option>
+        <option value="folha" ${!rolo?'selected':''}>Folha A4 adesiva (grade de etiquetas)</option></select></div>
+      <div style="border:1px solid #f1d58a;background:var(--amber-soft);border-radius:12px;padding:12px 14px;margin-bottom:14px">
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">${ico('scan')} Calibrar com a página de teste</div>
+        <div style="font-size:12px;line-height:1.55"><b>1.</b> Imprima a página de teste <b>do mesmo jeito que imprime as etiquetas</b> (mesma impressora, mesmo papel, mesma escala). Ela sai com uma régua em milímetros${rolo?' em 3 linhas de etiquetas':''}.</div>
+        <div style="margin:8px 0"><button type="button" class="btn btn-amber btn-sm" onclick="etiqTestePdf()">${ico('print')} Imprimir página de teste</button></div>
+        <div style="font-size:12px;line-height:1.55;margin-bottom:8px"><b>2.</b> Olhe a <b>${rolo?'LINHA 1':'primeira etiqueta'}</b> e digite o número da régua que fica <b>exatamente na borda</b> da etiqueta (meio milímetro conta: 2,5). Se a régua já começa dentro da etiqueta, deixe o "começa" em branco e informe o "termina".</div>
+        <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Régua deitada (horizontal)</div>
+        <div style="display:grid;grid-template-columns:repeat(${m.cols>1?3:2},minmax(0,1fr));gap:8px;margin-bottom:10px">
+          ${cal('et-cal-a1','1ª etiqueta começa na marca')}${cal('et-cal-b1','1ª etiqueta termina na marca')}${m.cols>1?cal('et-cal-a2','2ª etiqueta começa na marca'):''}</div>
+        <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Régua em pé (vertical)</div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px">
+          ${cal('et-cal-v1','Etiqueta começa (em cima) na marca')}${cal('et-cal-vb','…e termina (embaixo) na marca')}${rolo?cal('et-cal-v3','Na LINHA 3, começa (em cima) na marca'):cal('et-cal-v2','A etiqueta de baixo começa na marca')}</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" onclick="etiqCalAplicar()">${ico('check')} <b>3.</b>&nbsp;Aplicar as medidas</button><span class="t-mut" style="font-size:11.5px">O sistema calcula as margens e os espaços sozinho.</span></div>
+        <div id="et-cal-msg" style="font-size:12px;line-height:1.5;margin-top:8px">${msg}</div>
+      </div>
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:8px">Ajuste manual (o que está valendo agora)</div>
+      <div class="field-row">
+        <div class="field"><label>Espaço entre colunas (mm)</label><input id="et-gapX" type="number" step="0.1" min="0" value="${c.gapX}"></div>
+        <div class="field"><label>Espaço vertical${rolo?' / avanço extra':''} (mm)</label><input id="et-gapY" type="number" step="0.1" min="0" value="${c.gapY}"></div></div>
+      <div class="field-row">
+        <div class="field"><label>Margem esquerda (mm)</label><input id="et-offX" type="number" step="0.1" min="-15" value="${c.offX}"></div>
+        <div class="field"><label>Margem superior (mm)</label><input id="et-offY" type="number" step="0.1" min="-15" value="${c.offY}"></div></div>
+      ${rolo?`<div class="field-row">
+        <div class="field"><label>Largura do papel (mm)</label><input id="et-papelW" type="number" step="0.1" min="0" value="${c.papelW>0?c.papelW:''}" placeholder="automático: ${etiqNumBR(pg.autoW)}"></div>
+        <div class="field"><label>Altura da página (mm)</label><input id="et-papelH" type="number" step="0.1" min="0" value="${c.papelH>0?c.papelH:''}" placeholder="automático: ${etiqNumBR(pg.autoH)}"></div></div>
+      <div class="t-mut" style="font-size:11.5px;line-height:1.5;margin:-4px 0 12px">Página enviada à impressora: <b>${etiqNumBR(pg.w)} × ${etiqNumBR(pg.h)} mm</b>. O ideal é ser igual ao papel configurado na impressora (largura total do rolo, com as bordas × altura da etiqueta) e imprimir em <b>100% / Tamanho real</b>. Impressora térmica com sensor de espaço: deixe o espaço vertical em 0. Margem negativa puxa a impressão para a esquerda/para cima.</div>`
+      :`<div class="t-mut" style="font-size:11.5px;line-height:1.5;margin:-4px 0 12px">Imprima a folha em <b>100% / Tamanho real</b> (sem "ajustar à página"). Margem negativa puxa a impressão para a esquerda/para cima.</div>`}`; }
+function etiqEspacoAplicar(){ const g=id=>(document.getElementById(id)||{}).value; if(!document.getElementById('et-gapX')) return;
+  ETIQ.folha=(g('et-folha')==='folha');
+  const v={gapX:+g('et-gapX')||0, gapY:+g('et-gapY')||0, offX:+g('et-offX')||0, offY:+g('et-offY')||0};
+  if(document.getElementById('et-papelW')){ v.papelW=+g('et-papelW')||0; v.papelH=+g('et-papelH')||0; }
+  etiqEspGravar(null, v); etiqPersist(); }
+function etiqEspacoReset(){ ['et-gapX','et-gapY','et-offX','et-offY'].forEach(id=>{ const el=document.getElementById(id); if(el)el.value=0; }); ['et-papelW','et-papelH'].forEach(id=>{ const el=document.getElementById(id); if(el)el.value=''; });
+  try{ etiqEspacoAplicar(); etiqCfgSalvoAviso(); }catch(e){} try{ etiqConfigModal('espaco'); }catch(e){} }
+
 // Tamanhos de fonte da etiqueta — padrão por modelo (pt), com override salvo por modelo em ETIQ.fs[modeloId]
 function etiqFontDefault(m){ const compact=m.h<=25, big=m.h>=45; return { nome: compact?6.2:(big?11:7.6), preco: compact?10.5:(big?19:12.5), cod: compact?6.6:(big?7:6) }; }
 function etiqFont(m){ const d=etiqFontDefault(m); const o=(ETIQ.fs&&ETIQ.fs[m.id])||{}; const cl=(v,def)=>{ v=+v; return (v>0&&isFinite(v))?Math.min(60,Math.max(3,v)):def; }; const align=(o.align==='left'||o.align==='right')?o.align:'center'; const op=v=>{ v=+v; return (v>0&&isFinite(v))?Math.min(60,Math.max(3,v)):0; };   // opcionais: 0 = automático
@@ -16258,16 +16403,6 @@ function etiqFontePromoAplicar(){ const m=etiqModelo(); const g=id=>(document.ge
   if(Object.keys(cur).length) ETIQ.fs[m.id]=cur; else delete ETIQ.fs[m.id];
   etiqPersist(); }
 function etiqFontePromoReset(){ const m=etiqModelo(); if(ETIQ.fs&&ETIQ.fs[m.id]){ delete ETIQ.fs[m.id].promo; if(!Object.keys(ETIQ.fs[m.id]).length) delete ETIQ.fs[m.id]; } etiqPersist(); closeModal(); toast('Etiqueta promocional voltou ao padrão','ok'); viewEtiquetas(); }
-function etiqEspacoBodyHTML(){ return `<p class="t-mut" style="font-size:12.5px;margin-bottom:12px;line-height:1.5">Os campos abaixo mostram o espaçamento <b>em uso agora</b>. Ajuste em passos de 0,5 mm para corrigir o alinhamento da impressão e clique em <b>Salvar</b>. Gere o PDF de teste até bater com a folha.</p>
-      <div class="field"><label>Modo de impressão</label><select id="et-folha">
-        <option value="rolo" ${!ETIQ.folha?'selected':''}>Rolo térmico (uma etiqueta por vez)</option>
-        <option value="folha" ${ETIQ.folha?'selected':''}>Folha A4 adesiva (grade de etiquetas)</option></select></div>
-      <div class="field-row">
-        <div class="field"><label>Espaço horizontal (mm)</label><input id="et-gapX" type="number" step="0.5" min="0" value="${ETIQ.gapX||0}"></div>
-        <div class="field"><label>Espaço vertical (mm)</label><input id="et-gapY" type="number" step="0.5" min="0" value="${ETIQ.gapY||0}"></div></div>
-      <div class="field-row">
-        <div class="field"><label>Margem esquerda (mm)</label><input id="et-offX" type="number" step="0.5" min="0" value="${ETIQ.offX||0}"></div>
-        <div class="field"><label>Margem superior (mm)</label><input id="et-offY" type="number" step="0.5" min="0" value="${ETIQ.offY||0}"></div></div>`; }
 function etiqEspacoFootHTML(){ return `<button class="btn btn-ghost" onclick="etiqEspacoReset()">Zerar</button><div style="flex:1"></div><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-amber" onclick="etiqEspacoSalvar()">${ico('check')} Salvar</button>`; }
 function etiqEspacoModal(){
   openModal(`<div class="modal-head"><h3>Espaçamento da etiqueta</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div>
@@ -16283,7 +16418,7 @@ let ETIQ_CFG_TAB='espaco';
 function etiqCfgAplicarAberto(){ try{ etiqEspacoAplicar(); }catch(e){} try{ if(ETIQ.promo) etiqFontePromoAplicar(); else etiqFonteAplicar(); }catch(e){} }
 function etiqCfgSalvoAviso(){ const el=document.getElementById('etiq-salvo'); if(el){ el.textContent='✓ salvo '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}); el.style.opacity='1'; } }
 function etiqCfgAutoLigar(){ const mb=document.getElementById('modal-bg'); if(!mb || mb._etiqAuto) return; mb._etiqAuto=true;
-  mb.addEventListener('change', function(ev){ const t=ev.target; if(!t || !t.id || !/^(et-|etp-)/.test(t.id)) return; try{ etiqCfgAplicarAberto(); etiqCfgSalvoAviso(); }catch(e){window.__es&&__es(e)} }, true); }
+  mb.addEventListener('change', function(ev){ const t=ev.target; if(!t || !t.id || !/^(et-|etp-)/.test(t.id) || /^et-cal-/.test(t.id)) return;   /* as marcas da calibração só valem ao clicar em Aplicar */ try{ etiqCfgAplicarAberto(); etiqCfgSalvoAviso(); }catch(e){window.__es&&__es(e)} }, true); }
 function etiqConfigModal(tab){ try{ if(document.getElementById('et-gapX')||document.getElementById('et-fs-preco')||document.getElementById('etp-preco')) etiqCfgAplicarAberto(); }catch(e){}
   tab=tab||ETIQ_CFG_TAB||'espaco'; ETIQ_CFG_TAB=tab; const m=etiqModelo(); const isPromo=!!ETIQ.promo;
   let body, foot;
@@ -16297,10 +16432,6 @@ function etiqConfigModal(tab){ try{ if(document.getElementById('et-gapX')||docum
   etiqCfgAutoLigar(); setTimeout(()=>etiqFitAll(document.getElementById('et-fs-preview')),0);
 }
 function etiqEspacoSalvar(){ etiqEspacoAplicar(); closeModal(); toast('Espaçamento salvo','ok'); viewEtiquetas(); }
-function etiqEspacoAplicar(){ const g=id=>(document.getElementById(id)||{}).value; if(!document.getElementById('et-gapX')) return;
-  ETIQ.folha=(g('et-folha')==='folha'); ETIQ.gapX=Math.max(0,+g('et-gapX')||0); ETIQ.gapY=Math.max(0,+g('et-gapY')||0); ETIQ.offX=Math.max(0,+g('et-offX')||0); ETIQ.offY=Math.max(0,+g('et-offY')||0);
-  etiqPersist(); }
-function etiqEspacoReset(){ ['et-gapX','et-gapY','et-offX','et-offY'].forEach(id=>{ const el=document.getElementById(id); if(el)el.value=0; }); try{ etiqEspacoAplicar(); etiqCfgSalvoAviso(); }catch(e){} }
 let _etiqQT; function etiqListD(){ clearTimeout(_etiqQT); _etiqQT=setTimeout(function(){ try{ etiqList(); }catch(e){window.__es&&__es(e)} }, 160); }
 /* ===================================================================
    BANNER DE PROMOÇÃO — cartaz de oferta para imprimir em A4 (1 por folha),
@@ -16568,7 +16699,7 @@ function viewEtiquetas(){ try{ etiqHydrate(); }catch(e){window.__es&&__es(e)} co
        <div class="field"><label>Modelo da impressora térmica</label><select onchange="etiqModeloSet(this.value)">${ETIQ_MODELOS.map(x=>`<option value="${x.id}" ${ETIQ.modelo===x.id?'selected':''}>${x.nome}</option>`).join('')}</select></div>
        <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;background:var(--surface-2,#f8fafc);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
          <div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px">${ico('gear')} Impressão &amp; espaçamento</div>
-           <div class="t-mut" style="font-size:11.5px;margin-top:3px">Modo: <b>${ETIQ.folha?'Folha A4':'Rolo térmico'}</b> · espaço H <b>${ETIQ.gapX||0}</b> · V <b>${ETIQ.gapY||0}</b> · marg. esq. <b>${ETIQ.offX||0}</b> · sup. <b>${ETIQ.offY||0}</b> mm</div></div>
+           <div class="t-mut" style="font-size:11.5px;margin-top:3px">Modo: <b>${ETIQ.folha?'Folha A4':'Rolo térmico'}</b> · ${etiqEspResumo()}</div></div>
          <button class="btn btn-ghost btn-sm" onclick="etiqConfigModal()">${ico('gear')} Configuração de etiqueta</button>
        </div>
        <div class="field"><label>Buscar produto</label><input id="etiq-q" value="${esc(ETIQ.q)}" oninput="ETIQ.q=this.value;etiqListD()" placeholder="Nome ou SKU…"></div>
@@ -16817,7 +16948,7 @@ function etiqPdf(){ const J=window.jspdf&&window.jspdf.jsPDF; const m=etiqModelo
       const r=Math.floor(pos/cols), c=pos%cols; drawFn(doc,p, cfg.offX+c*stepX, cfg.offY+r*stepY, m, emp); });
     doc.save(`etiquetas${promoMode?'-promo':''}-A4-${m.id}-${today()}.pdf`); toast(`PDF A4 gerado · ${labels.length} etiqueta(s)`,'ok'); return;
   }
-  const pageW=cfg.offX + m.cols*m.w + (m.cols-1)*cfg.gapX, pageH=cfg.offY + m.h + cfg.gapY; const ori=pageW>=pageH?'landscape':'portrait';
+  const _pg=etiqPagina(m,cfg); const pageW=_pg.w, pageH=_pg.h; const ori=pageW>=pageH?'landscape':'portrait';   // v27/11-A: página do tamanho do papel, quando informado
   const doc=new J({orientation:ori, unit:'mm', format:[pageW,pageH]});
   labels.forEach((p,idx)=>{ const col=idx%m.cols; if(idx>0 && col===0) doc.addPage([pageW,pageH], ori); drawFn(doc,p, cfg.offX+col*stepX, cfg.offY, m, emp); });
   doc.save(`etiquetas${promoMode?'-promo':''}-${m.id}-${today()}.pdf`);
@@ -16899,7 +17030,7 @@ function printView(){ const v=document.getElementById('view'); if(!v){ window.pr
   setTimeout(()=>{ const x=document.getElementById('pdf-head-tmp'); if(x)x.remove(); },1200); }
 function etiqPrintFallback(){ const m=etiqModelo(); const cfg=etiqCfg();
   let st=document.getElementById('etiq-print-style'); if(!st){ st=document.createElement('style'); st.id='etiq-print-style'; document.head.appendChild(st); }
-  st.textContent=cfg.folha?`@media print{ @page{ size:A4; margin:${cfg.offY}mm ${cfg.offX}mm } }`:`@media print{ @page{ size:${m.w*m.cols+cfg.offX}mm ${m.h+cfg.gapY}mm; margin:0 } }`;
+  st.textContent=cfg.folha?`@media print{ @page{ size:A4; margin:${Math.max(0,cfg.offY)}mm ${Math.max(0,cfg.offX)}mm } }`:`@media print{ @page{ size:${cfg.papelW>0?cfg.papelW:(m.w*m.cols+Math.max(0,cfg.offX))}mm ${cfg.papelH>0?cfg.papelH:(m.h+cfg.gapY)}mm; margin:0 } }`;
   printArea('etiq-preview', true); }
 function etiqPrint(){ etiqPdf(); }
 /* ===================================================================
