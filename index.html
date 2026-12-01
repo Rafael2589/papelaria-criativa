@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v01/12-A',
+  versao: 'v01/12-B',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -15007,8 +15007,8 @@ function faltaEncaminharModal(){ const its=faltaEncaminharItens(); if(!its.lengt
 function faltaEncaminhar(){ const g=id=>document.getElementById(id); const its=faltaEncaminharItens(); if(!its.length){ closeModal(); return; }
   const dest=(g('fe-dest')||{}).value; const retirar=!!(g('fe-retirar')&&g('fe-retirar').checked); try{ localStorage.setItem(LSK('falta_enc_retirar'), retirar?'1':'0'); }catch(e){}
   let nome='', n=0, ja=0;
-  if(dest==='__nova' || dest==null){ const r=listaPedCriar(((g('fe-nome')||{}).value||''), its.map(x=>({pid:x.p.id, qtd:+x.f.qtd||0}))); if(!r){ toast('Não foi possível criar a lista','err'); return; } nome=r.nome; n=r.n; }
-  else { nome=listaPedNomeDe(dest); its.forEach(x=>{ if(listaPedAdd(x.p.id, +x.f.qtd||0, 'skip', dest)) n++; else ja++; }); }
+  if(dest==='__nova' || dest==null){ const r=listaPedCriar(((g('fe-nome')||{}).value||''), its.map(x=>({pid:x.p.id, qtd:+x.f.qtd||0, faltaPor:x.f.porNome||'', faltaEm:x.f.criadoEm||''}))); if(!r){ toast('Não foi possível criar a lista','err'); return; } nome=r.nome; n=r.n; }
+  else { nome=listaPedNomeDe(dest); its.forEach(x=>{ if(listaPedAdd(x.p.id, +x.f.qtd||0, 'skip', dest, dest?{faltaPor:x.f.porNome||'', faltaEm:x.f.criadoEm||''}:null)) n++; else ja++; }); }
   if(retirar) its.forEach(x=>DB.remove('produtosFalta', x.f.id));
   FALTA.sel={}; try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
   try{ logAcao('Produtos em falta encaminhados', n+' produto(s) para a lista "'+nome+'"'+(retirar?' (retirados de Produtos em Falta)':'')); }catch(e){window.__es&&__es(e)}
@@ -15230,7 +15230,7 @@ function sugParaLista(){ let n=0; const rows=document.querySelectorAll('tr[data-
     const ex=listaPedDaLista('').find(x=>x.produtoId===pid); if(ex){ DB.update('listaPedidos',ex.id,{qtd:q}); } else { const p=DB.get('produtos',pid); if(p) DB.insert('listaPedidos',{produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:q}); } n++; });
   if(!n){ toast('Selecione ao menos um item com quantidade maior que zero','err'); return; }
   toast(n+' item(ns) enviado(s) para a Lista de Pedidos','ok'); go('pedcompra'); }
-/* ===== v01/12-A — LISTAS DE PEDIDOS SEPARADAS =====
+/* ===== v01/12-A/B — LISTAS DE PEDIDOS SEPARADAS =====
    Além da lista de reposição (a geral, alimentada pela Sugestão de Compra), a loja pode ter várias listas com nome —
    por fornecedor, por comprador, por dia. Elas nascem em Produtos em Falta: marca os produtos e encaminha.
    Cada item da coleção listaPedidos leva o id e o nome da lista (listaId/listaNome); item sem listaId é da lista geral.
@@ -15255,12 +15255,13 @@ function listaPedMeta(id){ if(!id) return null; const l=listaPedListas().find(x=
 function listaPedCriar(nome, itens){ nome=((nome||'')+'').trim().replace(/\s+/g,' ').slice(0,60)||listaPedNomeAuto();
   const meta={listaId:uid(), listaNome:nome, listaCriadaEm:new Date().toISOString(), listaPor:faltaQuem()}; let n=0; const visto={};
   (itens||[]).forEach(it=>{ const p=DB.get('produtos',it.pid); if(!p || visto[p.id]) return; visto[p.id]=1;
-    DB.insert('listaPedidos',Object.assign({produtoId:p.id,nome:p.nome,sku:p.sku||'',qtd:(+it.qtd>0?+it.qtd:faltaQtdSugerida(p))},meta)); n++; });
+    const reg=Object.assign({produtoId:p.id,nome:p.nome,sku:p.sku||'',qtd:(+it.qtd>0?+it.qtd:faltaQtdSugerida(p))},meta); if(it.faltaPor) reg.faltaPor=it.faltaPor; if(it.faltaEm) reg.faltaEm=it.faltaEm;
+    DB.insert('listaPedidos',reg); n++; });
   return n?{id:meta.listaId, nome, n}:null; }
 function listaPedResumo(itens){ let total=0, un=0; (itens||[]).forEach(f=>{ const p=DB.get('produtos',f.produtoId); un+=(+f.qtd||0); total+=(+f.qtd||0)*((p&&+p.custo)||0); }); return {n:(itens||[]).length, un, total}; }
-function listaPedAdd(pid, qtd, mode, listaId){ const p=DB.get('produtos',pid); if(!p)return false; listaId=listaId||''; const ex=listaPedDaLista(listaId).find(x=>x.produtoId===pid);
+function listaPedAdd(pid, qtd, mode, listaId, extra){ const p=DB.get('produtos',pid); if(!p)return false; listaId=listaId||''; const ex=listaPedDaLista(listaId).find(x=>x.produtoId===pid);
   if(ex){ if(mode==='skip') return false; DB.update('listaPedidos',ex.id,{qtd:(+ex.qtd||0)+(+qtd||faltaQtdSugerida(p))}); return true; }
-  DB.insert('listaPedidos',Object.assign({produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:+qtd||faltaQtdSugerida(p)}, listaId?listaPedMeta(listaId):{})); return true; }
+  DB.insert('listaPedidos',Object.assign({produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:+qtd||faltaQtdSugerida(p)}, listaId?listaPedMeta(listaId):{}, extra||{})); return true; }
 function listaPedDel(id){ DB.remove('listaPedidos',id); listaPedRefresh(); }
 function listaPedSetQtd(id,val){ DB.update('listaPedidos',id,{qtd:Math.max(0,+(''+val).replace(',','.')||0)}); listaPedRefresh(); }
 function listaPedLimpar(){ const its=listaPedDaLista(''); if(!its.length) return; if(!confirm('Limpar a lista de reposição ('+its.length+' produto(s))? As listas separadas não são alteradas.'))return; its.forEach(x=>DB.remove('listaPedidos',x.id)); viewListaPedidos(); }
@@ -15271,11 +15272,19 @@ function listaPedRenomear(id, nome){ const its=listaPedDaLista(id); if(!id || !i
     try{ logAcao('Lista de pedidos renomeada', '"'+atual+'" → "'+nome+'"'); }catch(e){window.__es&&__es(e)} toast('Lista renomeada para "'+nome+'"','ok'); }
   if(LISTAPED.meta && LISTAPED.meta.listaId===id) LISTAPED.meta.listaNome=nome;
   listaPedRefresh(); }
+/* v01/12-B: excluir a lista DEVOLVE os produtos para Produtos em Falta (com a quantidade que estava na lista).
+   Produto que já está lá não é duplicado. Quem incluiu e quando voltam como eram, quando a lista veio da falta. */
+function listaPedDevolverFalta(its){ const ja=new Set(DB.all('produtosFalta').map(f=>f.produtoId)); let voltou=0, jaEstava=0, semCad=0;
+  (its||[]).forEach(x=>{ const p=DB.get('produtos',x.produtoId); if(!p){ semCad++; return; } if(ja.has(p.id)){ jaEstava++; return; }
+    DB.insert('produtosFalta',{produtoId:p.id, qtd:(+x.qtd>0?+x.qtd:faltaQtdSugerida(p)), criadoEm:x.faltaEm||new Date().toISOString(), porNome:x.faltaPor||faltaQuem()}); ja.add(p.id); voltou++; });
+  return {voltou, jaEstava, semCad}; }
 function listaPedExcluir(id){ const its=listaPedDaLista(id); if(!id || !its.length) return; const nome=listaPedNomeDe(id);
-  if(!confirm('Excluir a lista "'+nome+'" com '+its.length+' produto(s)?\n\nOs produtos NÃO voltam para Produtos em Falta.')) return;
+  if(!confirm('Excluir a lista "'+nome+'" com '+its.length+' produto(s)?\n\nOs produtos VOLTAM para Produtos em Falta.')) return;
+  const r=listaPedDevolverFalta(its);
   its.forEach(x=>DB.remove('listaPedidos',x.id)); try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
-  try{ logAcao('Lista de pedidos excluída', '"'+nome+'" · '+its.length+' produto(s)'); }catch(e){window.__es&&__es(e)}
-  toast('Lista "'+nome+'" excluída','ok'); listaPedRefresh(); }
+  try{ logAcao('Lista de pedidos excluída', '"'+nome+'" · '+its.length+' produto(s) · '+r.voltou+' de volta em Produtos em Falta'); }catch(e){window.__es&&__es(e)}
+  try{ closeModal(); }catch(e){}
+  toast('Lista "'+nome+'" excluída · '+(r.voltou?(r.voltou+' produto(s) de volta em Produtos em Falta'):'nenhum produto novo em Produtos em Falta')+(r.jaEstava?(' · '+r.jaEstava+' já estavam lá'):''),'ok'); listaPedRefresh(); }
 function listaPedFromSug(){ let n=0; sugCalcular(sugCfg()).forEach(r=>{ if(listaPedAdd(r.id, r.sugestao, 'skip')) n++; }); toast(n?(n+' item(ns) trazido(s) da sugestão'):'Nenhum item novo (já estavam na lista)',n?'ok':'err'); viewListaPedidos(); }
 function listaPedFromFalta(){ let n=0; DB.all('produtosFalta').forEach(f=>{ if(listaPedAdd(f.produtoId,f.qtd,'skip')) n++; }); toast(n?(n+' item(ns) encaminhado(s) dos produtos em falta'):'Nenhum item novo (já estavam na lista)',n?'ok':'err'); go('pedcompra'); }
 function listaPedSearch(q){ q=(q||'').trim().toLowerCase(); const dd=document.getElementById('lp-dd'); if(!dd)return; if(q.length<1){ dd.style.display='none'; dd.innerHTML=''; return; }
@@ -15302,7 +15311,7 @@ function listaPedCardHTML(l){ const r=listaPedResumo(l.itens); const id=esc(l.id
   return `<div class="card card-pad" data-lista="${id}">
      <div style="display:flex;gap:8px;align-items:flex-end">
        <div class="field" style="margin:0;flex:1"><label>Nome da lista</label><input class="lp-nome" value="${esc(l.nome)}" maxlength="60" autocomplete="off" title="Clique para mudar o nome; em branco, vira Lista 1, 2, 3…" style="font-weight:700" onchange="listaPedRenomear('${id}',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"></div>
-       <button class="btn-icon btn-ghost" style="color:var(--neg)" title="Excluir esta lista" onclick="listaPedExcluir('${id}')">${ico('trash')}</button>
+       <button class="btn-icon btn-ghost" style="color:var(--neg)" title="Excluir esta lista — os produtos voltam para Produtos em Falta" onclick="listaPedExcluir('${id}')">${ico('trash')}</button>
      </div>
      <div style="font-size:20px;font-weight:800;margin-top:10px">${NUM(r.n)} produto(s)</div>
      <div class="t-mut" style="font-size:12.5px">${NUM(r.un)} unidade(s) · custo estimado <b style="color:var(--ink)">${BRL(r.total)}</b></div>
