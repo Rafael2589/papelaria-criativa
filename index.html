@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v27/11-A',
+  versao: 'v01/12-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -14941,32 +14941,78 @@ function agExcluir(id){ const a=DB.get('agenda',id); if(!a) return;
 /* ===================================================================
    COMPRAS: PRODUTOS EM FALTA (lista de reposição -> cotação)
 =================================================================== */
-let FALTA={q:'', results:[]};
+let FALTA={q:'', results:[], sel:{}};   // sel: produtos marcados para encaminhar/cotar (v01/12-A)
+function faltaSelIds(){ const vivos=new Set(DB.all('produtosFalta').map(f=>f.id)); FALTA.sel=FALTA.sel||{}; Object.keys(FALTA.sel).forEach(k=>{ if(!vivos.has(k)) delete FALTA.sel[k]; }); return Object.keys(FALTA.sel); }
+function faltaSelToggle(id,on){ FALTA.sel=FALTA.sel||{}; if(on) FALTA.sel[id]=1; else delete FALTA.sel[id]; faltaSelUI(); }
+function faltaSelTodos(on){ FALTA.sel={}; if(on) DB.all('produtosFalta').forEach(f=>{ if(DB.get('produtos',f.produtoId)) FALTA.sel[f.id]=1; });
+  document.querySelectorAll('.falta-chk').forEach(c=>{ c.checked=!!on; }); faltaSelUI(); }
+/* atualiza só os botões e o "marcar todos" — sem redesenhar a tabela (não perde a rolagem nem o que está sendo digitado) */
+function faltaSelUI(){ const n=faltaSelIds().length; const tot=document.querySelectorAll('.falta-chk').length;
+  const be=document.getElementById('falta-btn-enc'), bc=document.getElementById('falta-btn-cot'), all=document.getElementById('falta-chk-all'), info=document.getElementById('falta-sel-info');
+  if(be) be.innerHTML=ico('cart')+' '+(n?('Encaminhar '+n+' selecionado(s) para Lista de Pedidos'):'Encaminhar para Lista de Pedidos');
+  if(bc) bc.innerHTML=ico('doc')+' '+(n?('Enviar '+n+' selecionado(s) para Cotações'):'Enviar para Cotações');
+  if(all){ all.checked=(tot>0 && n>=tot); all.indeterminate=(n>0 && n<tot); }
+  if(info) info.textContent=n?(n+' selecionado(s). Os botões acima agem só neles.'):'Marque os produtos para encaminhar só alguns; sem marcar nenhum, os botões agem na lista inteira.'; }
 function viewProdutosFalta(){
   try{ migrarFaltaParaNuvem(); }catch(e){window.__es&&__es(e)}
   const lista=DB.all('produtosFalta').slice().sort((a,b)=>String(b.criadoEm||b._mod||'').localeCompare(String(a.criadoEm||a._mod||'')));
+  const sel=new Set(faltaSelIds()); const listas=listaPedListas();
+  const emLista={}; DB.all('listaPedidos').forEach(x=>{ if(!x||!x.produtoId) return; (emLista[x.produtoId]=emLista[x.produtoId]||[]).push(x.listaId?(x.listaNome||'Lista'):'Lista de reposição'); });
   document.getElementById('view').innerHTML=`
    <div class="bi-banner" style="margin-bottom:16px"><div>${ico('alert')}</div>
-     <div><b>Produtos em falta</b><p>Monte a lista de reposição adicionando produtos do cadastro. Quando terminar, envie tudo para uma cotação com um clique. <b>A lista é da loja</b>: o que um computador inclui aparece em todos.</p></div></div>
+     <div><b>Produtos em falta</b><p>Monte a lista de reposição adicionando produtos do cadastro. <b>Marque os produtos</b> para encaminhar só alguns para uma Lista de Pedidos separada (com nome), ou envie para cotação. <b>A lista é da loja</b>: o que um computador inclui aparece em todos.</p></div></div>
    <div class="toolbar">
      <div class="field" style="margin:0;flex:1;min-width:240px;position:relative"><label>Adicionar produto</label>
        <input id="falta-search" placeholder="Buscar por nome, SKU ou código de barras..." autocomplete="off" oninput="faltaSearch(this.value)" onfocus="faltaSearch(this.value)" onkeydown="ddKeyNav(event,'falta-dd')">
        <div id="falta-dd"></div></div>
      <div class="spacer"></div>
      <button class="btn btn-ghost btn-sm" onclick="faltaAddBaixoEstoque()">${ico('down')} Adicionar abaixo do mínimo</button>
-     <button class="btn btn-ghost btn-sm" onclick="listaPedFromFalta()" ${lista.length?'':'disabled'}>${ico('cart')} Encaminhar para Lista de Pedidos</button> <button class="btn btn-amber btn-sm" onclick="faltaEnviarCotacao()" ${lista.length?'':'disabled'}>${ico('doc')} Enviar para Cotações</button>
+     <button class="btn btn-ghost btn-sm" id="falta-btn-enc" onclick="faltaEncaminharModal()" ${lista.length?'':'disabled'}>${ico('cart')} Encaminhar para Lista de Pedidos</button> <button class="btn btn-amber btn-sm" id="falta-btn-cot" onclick="faltaEnviarCotacao()" ${lista.length?'':'disabled'}>${ico('doc')} Enviar para Cotações</button>
    </div>
-   <div class="card"><div class="tbl-wrap">${lista.length?`<table><thead><tr><th>Produto</th><th>SKU</th><th>Incluído por</th><th class="t-right">Estoque</th><th class="t-right" style="width:130px">Qtd a comprar</th><th style="width:50px"></th></tr></thead><tbody>
-     ${lista.map(f=>{ const p=DB.get('produtos',f.produtoId); if(!p) return ''; return `<tr>
-       <td><b>${esc(p.nome)}</b></td><td class="t-mut">${esc(p.sku||'—')}</td>
+   ${listas.length?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-4px 0 12px"><span class="t-mut" style="font-size:12px">Listas de pedidos abertas:</span>
+     ${listas.map(l=>`<button class="btn btn-ghost btn-sm" title="Ver os produtos desta lista" onclick="listaPedProdutos('${esc(l.id)}')">${ico('cart')} ${esc(l.nome)} <span class="tag" style="font-size:10.5px;margin-left:4px">${l.itens.length}</span></button>`).join('')}
+     <button class="btn btn-ghost btn-sm" onclick="go('pedcompra')">Abrir Lista de Pedidos</button></div>`:''}
+   <div class="card"><div class="tbl-wrap">${lista.length?`<table><thead><tr><th style="width:38px"><input type="checkbox" id="falta-chk-all" title="Marcar todos" onchange="faltaSelTodos(this.checked)"></th><th>Produto</th><th>SKU</th><th>Incluído por</th><th class="t-right">Estoque</th><th class="t-right" style="width:130px">Qtd a comprar</th><th style="width:50px"></th></tr></thead><tbody>
+     ${lista.map(f=>{ const p=DB.get('produtos',f.produtoId); if(!p) return ''; const em=emLista[p.id]; return `<tr>
+       <td><input type="checkbox" class="falta-chk" ${sel.has(f.id)?'checked':''} onchange="faltaSelToggle('${f.id}',this.checked)"></td>
+       <td><b>${esc(p.nome)}</b>${em?` <span class="tag pos" style="font-size:10px" title="Este produto já está numa lista de pedidos">já em: ${esc([...new Set(em)].join(', '))}</span>`:''}</td><td class="t-mut">${esc(p.sku||'—')}</td>
        <td class="t-mut" style="font-size:12px">${esc(f.porNome||'—')}${f.criadoEm?`<div style="font-size:11px">${fDate((f.criadoEm||'').slice(0,10))}</div>`:''}</td>
        <td class="t-right tnum" style="color:${(p.estoque||0)<=(p.estoqueMinimo||0)?'var(--neg)':'var(--ink)'}">${fmtQ(p.estoque||0)} ${esc(p.unidade||'')}</td>
        <td class="t-right"><input type="number" step="any" min="0" class="mini-input" style="width:96px;text-align:right" value="${f.qtd||1}" onchange="faltaSetQtd('${f.id}',this.value)"></td>
        <td class="t-right"><button class="btn-icon btn-ghost" style="color:var(--neg)" onclick="faltaDel('${f.id}')">${ico('trash')}</button></td>
      </tr>`;}).join('')}
    </tbody></table>`:`<div class="empty" style="padding:40px">${ico('alert')}<h4>Lista vazia</h4><p class="t-mut">Busque produtos acima para montar a lista de reposição.</p></div>`}</div></div>
-   ${lista.length?`<p class="t-mut" style="font-size:12px;margin-top:10px">${lista.length} produto(s) na lista. "Enviar para Cotações" cria uma cotação com estes itens.</p>`:''}`;
+   ${lista.length?`<p class="t-mut" style="font-size:12px;margin-top:10px">${lista.length} produto(s) na lista. <span id="falta-sel-info"></span></p>`:''}`;
+  faltaSelUI();
 }
+/* ENCAMINHAR para a Lista de Pedidos: os selecionados (ou todos, se nada estiver marcado) viram uma lista SEPARADA, com nome. */
+function faltaEncaminharItens(){ const ids=faltaSelIds(); const todos=DB.all('produtosFalta'); const base=ids.length?todos.filter(f=>FALTA.sel[f.id]):todos;
+  return base.map(f=>{ const p=DB.get('produtos',f.produtoId); return p?{f, p}:null; }).filter(Boolean); }
+function faltaEncaminharModal(){ const its=faltaEncaminharItens(); if(!its.length){ toast('A lista está vazia','err'); return; }
+  const nsel=faltaSelIds().length; const listas=listaPedListas(); const auto=listaPedNomeAuto(); let ret='1'; try{ const v=localStorage.getItem(LSK('falta_enc_retirar')); if(v==='0') ret='0'; }catch(e){}
+  openModal(`<div class="modal-head"><h3>${ico('cart')} Encaminhar para a Lista de Pedidos</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div>
+   <div class="modal-body">
+     <p style="font-size:13px;margin-bottom:10px"><b>${its.length} produto(s)</b> ${nsel?'selecionado(s)':'— a lista inteira (nenhum foi marcado)'}:</p>
+     <div class="card card-pad" style="background:var(--surface-2);font-size:12.5px;line-height:1.6;max-height:150px;overflow:auto;margin-bottom:12px">${its.slice(0,40).map(x=>`<div>${esc(x.p.nome)} <span class="t-mut">· ${fmtQ(+x.f.qtd||1)} ${esc(x.p.unidade||'')}</span></div>`).join('')}${its.length>40?`<div class="t-mut">+ ${its.length-40} produto(s)</div>`:''}</div>
+     <div class="field"><label>Para qual lista?</label><select id="fe-dest" onchange="document.getElementById('fe-nome-box').style.display=(this.value==='__nova')?'':'none'">
+       <option value="__nova" selected>Nova lista separada</option>
+       ${listas.map(l=>`<option value="${esc(l.id)}">Juntar à lista "${esc(l.nome)}" (${l.itens.length} produto(s))</option>`).join('')}
+       <option value="">Lista de reposição (a lista geral)</option></select></div>
+     <div class="field" id="fe-nome-box"><label>Nome da lista (opcional)</label><input id="fe-nome" class="no-upper" maxlength="60" placeholder="${esc(auto)}" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();faltaEncaminhar();}">
+       <div class="t-mut" style="font-size:11.5px;margin-top:3px">Em branco, a lista se chama <b>${esc(auto)}</b>. Dá para mudar o nome depois, na Lista de Pedidos.</div></div>
+     <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;cursor:pointer"><input type="checkbox" id="fe-retirar" ${ret==='1'?'checked':''}> Tirar estes produtos de Produtos em Falta depois de encaminhar</label>
+   </div>
+   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-amber" onclick="faltaEncaminhar()">${ico('check')} Encaminhar</button></div>`);
+  setTimeout(()=>{ try{ document.getElementById('fe-nome').focus(); }catch(e){} },60); }
+function faltaEncaminhar(){ const g=id=>document.getElementById(id); const its=faltaEncaminharItens(); if(!its.length){ closeModal(); return; }
+  const dest=(g('fe-dest')||{}).value; const retirar=!!(g('fe-retirar')&&g('fe-retirar').checked); try{ localStorage.setItem(LSK('falta_enc_retirar'), retirar?'1':'0'); }catch(e){}
+  let nome='', n=0, ja=0;
+  if(dest==='__nova' || dest==null){ const r=listaPedCriar(((g('fe-nome')||{}).value||''), its.map(x=>({pid:x.p.id, qtd:+x.f.qtd||0}))); if(!r){ toast('Não foi possível criar a lista','err'); return; } nome=r.nome; n=r.n; }
+  else { nome=listaPedNomeDe(dest); its.forEach(x=>{ if(listaPedAdd(x.p.id, +x.f.qtd||0, 'skip', dest)) n++; else ja++; }); }
+  if(retirar) its.forEach(x=>DB.remove('produtosFalta', x.f.id));
+  FALTA.sel={}; try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
+  try{ logAcao('Produtos em falta encaminhados', n+' produto(s) para a lista "'+nome+'"'+(retirar?' (retirados de Produtos em Falta)':'')); }catch(e){window.__es&&__es(e)}
+  closeModal(); toast(n?(n+' produto(s) na lista "'+nome+'"'+(ja?(' · '+ja+' já estavam nela'):'')):('Nenhum produto novo: todos já estavam na lista "'+nome+'"'), n?'ok':'err'); viewProdutosFalta(); }
 function faltaSearch(q){ q=(q||'').trim().toLowerCase(); const dd=document.getElementById('falta-dd'); if(!dd)return;
   if(q.length<1){ dd.innerHTML=''; return; }
   const naLista=new Set(DB.all('produtosFalta').map(f=>f.produtoId));
@@ -15022,13 +15068,14 @@ function migrarFaltaParaNuvem(){ try{
     if(n){ DB._persist(); try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)} }
     localStorage.setItem(K,'1'); return n;
   }catch(e){ return 0; } }
-function faltaEnviarCotacao(){ const lista=DB.all('produtosFalta'); if(!lista.length){ toast('A lista está vazia','err'); return; }
+function faltaEnviarCotacao(){ const todos=DB.all('produtosFalta'); if(!todos.length){ toast('A lista está vazia','err'); return; }
+  const ids=faltaSelIds(); const lista=ids.length?todos.filter(f=>FALTA.sel[f.id]):todos;   // v01/12-A: com produtos marcados, vão só eles
   const itens=lista.map(f=>{ const p=DB.get('produtos',f.produtoId); if(!p)return null; return {produtoId:p.id,nome:p.nome,sku:p.sku||'',qtd:+f.qtd||1,precoCotado:p.custo||0,_sel:true}; }).filter(Boolean);
   if(!itens.length){ toast('Os produtos da lista não existem mais','err'); return; }
-  if(!confirm(`Criar uma cotação com ${itens.length} produto(s) em falta?`)) return;
+  if(!confirm(`Criar uma cotação com ${itens.length} produto(s) em falta${ids.length?' (os selecionados)':''}?`)) return;
   const numero=(DB.all('cotacoes').reduce((m,c)=>Math.max(m,+c.numero||0),1000))+1;
   const cot=DB.insert('cotacoes',{nome:'Reposição — produtos em falta',fornecedorNome:'',itens,obs:'Gerada a partir da lista de produtos em falta.',total:0,status:'aberta',criadoEm:today(),data:today(),numero});
-  DB.all('produtosFalta').forEach(f=>DB.remove('produtosFalta',f.id)); try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
+  lista.forEach(f=>DB.remove('produtosFalta',f.id)); FALTA.sel={}; try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
   logAcao&&logAcao('Cotação criada (produtos em falta)', '#'+numero+' · '+itens.length+' itens');
   toast('Cotação criada a partir da lista','ok'); go('cot');
 }
@@ -15180,45 +15227,98 @@ function sugCSV(){ const cfg=sugCfg(); const rows=sugFiltrar(sugCalcular(cfg), c
 /* ---- Lista de Pedidos de Compra (reposição) ---- */
 function sugParaLista(){ let n=0; const rows=document.querySelectorAll('tr[data-pid]');
   rows.forEach(tr=>{ const chk=tr.querySelector('.sug-chk'); if(chk && !chk.checked) return; const pid=tr.getAttribute('data-pid'); const q=+((tr.querySelector('.sug-qtd')||{}).value)||0; if(q<=0) return;
-    const ex=DB.all('listaPedidos').find(x=>x.produtoId===pid); if(ex){ DB.update('listaPedidos',ex.id,{qtd:q}); } else { const p=DB.get('produtos',pid); if(p) DB.insert('listaPedidos',{produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:q}); } n++; });
+    const ex=listaPedDaLista('').find(x=>x.produtoId===pid); if(ex){ DB.update('listaPedidos',ex.id,{qtd:q}); } else { const p=DB.get('produtos',pid); if(p) DB.insert('listaPedidos',{produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:q}); } n++; });
   if(!n){ toast('Selecione ao menos um item com quantidade maior que zero','err'); return; }
   toast(n+' item(ns) enviado(s) para a Lista de Pedidos','ok'); go('pedcompra'); }
-function listaPedAdd(pid, qtd, mode){ const p=DB.get('produtos',pid); if(!p)return false; const ex=DB.all('listaPedidos').find(x=>x.produtoId===pid);
+/* ===== v01/12-A — LISTAS DE PEDIDOS SEPARADAS =====
+   Além da lista de reposição (a geral, alimentada pela Sugestão de Compra), a loja pode ter várias listas com nome —
+   por fornecedor, por comprador, por dia. Elas nascem em Produtos em Falta: marca os produtos e encaminha.
+   Cada item da coleção listaPedidos leva o id e o nome da lista (listaId/listaNome); item sem listaId é da lista geral.
+   Não há cadastro de lista à parte: a lista existe enquanto tiver produto — e sincroniza como qualquer registro. */
+let LISTAPED={atual:'', meta:null};
+function listaPedDaLista(id){ id=id||''; return DB.all('listaPedidos').filter(x=>x && (x.listaId||'')===id); }
+function listaPedListas(){ const m=new Map();
+  DB.all('listaPedidos').forEach(x=>{ if(!x || !x.listaId) return; let g=m.get(x.listaId);
+    if(!g){ g={id:x.listaId, nome:'', criadaEm:'', por:'', itens:[], _nm:''}; m.set(x.listaId,g); }
+    g.itens.push(x);
+    if(x.listaNome && (!g.nome || String(x._mod||'')>g._nm)){ g.nome=x.listaNome; g._nm=String(x._mod||''); }   /* o nome mais recente vale (renomear em outro computador) */
+    if(x.listaCriadaEm && (!g.criadaEm || x.listaCriadaEm<g.criadaEm)) g.criadaEm=x.listaCriadaEm;
+    if(x.listaPor && !g.por) g.por=x.listaPor; });
+  return [...m.values()].map(g=>{ if(!g.nome) g.nome='Lista'; return g; }).sort((a,b)=>String(a.criadaEm).localeCompare(String(b.criadaEm))||a.nome.localeCompare(b.nome,'pt')); }
+/* nome automático: Lista 1, Lista 2, Lista 3… (o próximo número depois do maior que existe) */
+function listaPedNomeAuto(){ let mx=0; listaPedListas().forEach(l=>{ const r=/^lista\s+(\d+)$/i.exec((l.nome||'').trim()); if(r) mx=Math.max(mx,+r[1]); }); return 'Lista '+(mx+1); }
+function listaPedNomeDe(id){ if(!id) return 'Lista de reposição'; const l=listaPedListas().find(x=>x.id===id); return l?l.nome:((LISTAPED.meta&&LISTAPED.meta.listaId===id&&LISTAPED.meta.listaNome)||'Lista'); }
+function listaPedMeta(id){ if(!id) return null; const l=listaPedListas().find(x=>x.id===id);
+  if(l) return {listaId:l.id, listaNome:l.nome, listaCriadaEm:l.criadaEm||new Date().toISOString(), listaPor:l.por||''};
+  if(LISTAPED.meta && LISTAPED.meta.listaId===id) return Object.assign({},LISTAPED.meta);   /* lista aberta que ficou sem produtos: continua sendo ela */
+  return {listaId:id, listaNome:'Lista', listaCriadaEm:new Date().toISOString(), listaPor:faltaQuem()}; }
+function listaPedCriar(nome, itens){ nome=((nome||'')+'').trim().replace(/\s+/g,' ').slice(0,60)||listaPedNomeAuto();
+  const meta={listaId:uid(), listaNome:nome, listaCriadaEm:new Date().toISOString(), listaPor:faltaQuem()}; let n=0; const visto={};
+  (itens||[]).forEach(it=>{ const p=DB.get('produtos',it.pid); if(!p || visto[p.id]) return; visto[p.id]=1;
+    DB.insert('listaPedidos',Object.assign({produtoId:p.id,nome:p.nome,sku:p.sku||'',qtd:(+it.qtd>0?+it.qtd:faltaQtdSugerida(p))},meta)); n++; });
+  return n?{id:meta.listaId, nome, n}:null; }
+function listaPedResumo(itens){ let total=0, un=0; (itens||[]).forEach(f=>{ const p=DB.get('produtos',f.produtoId); un+=(+f.qtd||0); total+=(+f.qtd||0)*((p&&+p.custo)||0); }); return {n:(itens||[]).length, un, total}; }
+function listaPedAdd(pid, qtd, mode, listaId){ const p=DB.get('produtos',pid); if(!p)return false; listaId=listaId||''; const ex=listaPedDaLista(listaId).find(x=>x.produtoId===pid);
   if(ex){ if(mode==='skip') return false; DB.update('listaPedidos',ex.id,{qtd:(+ex.qtd||0)+(+qtd||faltaQtdSugerida(p))}); return true; }
-  DB.insert('listaPedidos',{produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:+qtd||faltaQtdSugerida(p)}); return true; }
+  DB.insert('listaPedidos',Object.assign({produtoId:pid,nome:p.nome,sku:p.sku||'',qtd:+qtd||faltaQtdSugerida(p)}, listaId?listaPedMeta(listaId):{})); return true; }
 function listaPedDel(id){ DB.remove('listaPedidos',id); listaPedRefresh(); }
 function listaPedSetQtd(id,val){ DB.update('listaPedidos',id,{qtd:Math.max(0,+(''+val).replace(',','.')||0)}); listaPedRefresh(); }
-function listaPedLimpar(){ if(!confirm('Limpar toda a lista de pedidos?'))return; DB.all('listaPedidos').slice().forEach(x=>DB.remove('listaPedidos',x.id)); viewListaPedidos(); }
+function listaPedLimpar(){ const its=listaPedDaLista(''); if(!its.length) return; if(!confirm('Limpar a lista de reposição ('+its.length+' produto(s))? As listas separadas não são alteradas.'))return; its.forEach(x=>DB.remove('listaPedidos',x.id)); viewListaPedidos(); }
+function listaPedRenomear(id, nome){ const its=listaPedDaLista(id); if(!id || !its.length) return; const atual=listaPedNomeDe(id);
+  nome=((nome||'')+'').trim().replace(/\s+/g,' ').slice(0,60);
+  if(!nome) nome=/^lista\s+\d+$/i.test(atual)?atual:listaPedNomeAuto();   /* apagou o nome: volta a ser "Lista N" */
+  if(nome!==atual){ its.forEach(x=>DB.update('listaPedidos',x.id,{listaNome:nome})); try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
+    try{ logAcao('Lista de pedidos renomeada', '"'+atual+'" → "'+nome+'"'); }catch(e){window.__es&&__es(e)} toast('Lista renomeada para "'+nome+'"','ok'); }
+  if(LISTAPED.meta && LISTAPED.meta.listaId===id) LISTAPED.meta.listaNome=nome;
+  listaPedRefresh(); }
+function listaPedExcluir(id){ const its=listaPedDaLista(id); if(!id || !its.length) return; const nome=listaPedNomeDe(id);
+  if(!confirm('Excluir a lista "'+nome+'" com '+its.length+' produto(s)?\n\nOs produtos NÃO voltam para Produtos em Falta.')) return;
+  its.forEach(x=>DB.remove('listaPedidos',x.id)); try{ nuvemPushJa(); }catch(e){window.__es&&__es(e)}
+  try{ logAcao('Lista de pedidos excluída', '"'+nome+'" · '+its.length+' produto(s)'); }catch(e){window.__es&&__es(e)}
+  toast('Lista "'+nome+'" excluída','ok'); listaPedRefresh(); }
 function listaPedFromSug(){ let n=0; sugCalcular(sugCfg()).forEach(r=>{ if(listaPedAdd(r.id, r.sugestao, 'skip')) n++; }); toast(n?(n+' item(ns) trazido(s) da sugestão'):'Nenhum item novo (já estavam na lista)',n?'ok':'err'); viewListaPedidos(); }
 function listaPedFromFalta(){ let n=0; DB.all('produtosFalta').forEach(f=>{ if(listaPedAdd(f.produtoId,f.qtd,'skip')) n++; }); toast(n?(n+' item(ns) encaminhado(s) dos produtos em falta'):'Nenhum item novo (já estavam na lista)',n?'ok':'err'); go('pedcompra'); }
 function listaPedSearch(q){ q=(q||'').trim().toLowerCase(); const dd=document.getElementById('lp-dd'); if(!dd)return; if(q.length<1){ dd.style.display='none'; dd.innerHTML=''; return; }
-  const naLista=new Set(DB.all('listaPedidos').map(f=>f.produtoId));
+  const naLista=new Set(listaPedDaLista(LISTAPED.atual).map(f=>f.produtoId));
   const res=prodSearchSort(DB.all('produtos').filter(p=>p.situacao!=='inativo'&&!naLista.has(p.id)&&prodMatchTokens(p,(p.nome||'')+' '+(p.sku||'')+' '+(p.codigoBarras||''),q)),q).slice(0,8);
   dd.style.display='block'; dd.innerHTML=`<div class="wiz-assoc-dd" style="position:absolute;left:0;right:0;z-index:20">${res.length?res.map(p=>`<div class="wiz-opt" onclick="listaPedAddUI('${p.id}')"><b>${esc(p.nome)}</b> <span class="t-mut">${esc(p.sku||'')} · est. ${fmtQ(p.estoque||0)}</span></div>`).join(''):'<div class="wiz-opt t-mut">Nenhum produto</div>'}</div>`; }
-function listaPedAddUI(pid){ listaPedAdd(pid); const i=document.getElementById('lp-q'); if(i)i.value=''; const dd=document.getElementById('lp-dd'); if(dd){dd.style.display='none';dd.innerHTML='';} listaPedRefresh(); try{ const i2=document.getElementById('lp-q'); if(i2) i2.focus(); }catch(e){window.__es&&__es(e)} }
-function listaPedCotacao(){ const lista=DB.all('listaPedidos'); if(!lista.length){ toast('A lista está vazia','err'); return; }
+function listaPedAddUI(pid){ listaPedAdd(pid, undefined, undefined, LISTAPED.atual); const i=document.getElementById('lp-q'); if(i)i.value=''; const dd=document.getElementById('lp-dd'); if(dd){dd.style.display='none';dd.innerHTML='';} listaPedRefresh(); try{ const i2=document.getElementById('lp-q'); if(i2) i2.focus(); }catch(e){window.__es&&__es(e)} }
+function listaPedCotacao(id){ id=id||''; const lista=listaPedDaLista(id); if(!lista.length){ toast('A lista está vazia','err'); return; } const nome=listaPedNomeDe(id);
   const itens=lista.map(f=>{ const p=DB.get('produtos',f.produtoId); if(!p)return null; return {produtoId:p.id,nome:p.nome,sku:p.sku||'',qtd:+f.qtd||0}; }).filter(Boolean);
   if(!itens.length){ toast('Os produtos da lista não existem mais','err'); return; }
-  if(!confirm(`Criar uma cotação com ${itens.length} produto(s) da lista?`)) return;
+  if(!confirm(`Criar uma cotação com ${itens.length} produto(s) da lista${id?(' "'+nome+'"'):''}?`)) return;
   const numero=(DB.all('cotacoes').reduce((m,c)=>Math.max(m,+c.numero||0),1000))+1;
-  DB.insert('cotacoes',{numero,nome:'Reposição — lista de pedidos',fornecedorNome:'',itens,obs:'Gerada a partir da Lista de Pedidos',data:today(),status:'aberta'});
-  toast('Cotação criada a partir da lista','ok'); go('cot'); }
-function listaPedGerarCompra(){ const lista=DB.all('listaPedidos'); if(!lista.length){ toast('A lista está vazia','err'); return; }
+  DB.insert('cotacoes',{numero,nome:id?('Reposição — '+nome):'Reposição — lista de pedidos',fornecedorNome:'',itens,obs:'Gerada a partir da Lista de Pedidos'+(id?(' ('+nome+')'):''),data:today(),status:'aberta'});
+  try{ closeModal(); }catch(e){} toast('Cotação criada a partir da lista','ok'); go('cot'); }
+function listaPedGerarCompra(id){ id=id||''; const lista=listaPedDaLista(id); if(!lista.length){ toast('A lista está vazia','err'); return; } const nome=listaPedNomeDe(id);
   const itens=[]; let total=0; lista.forEach(f=>{ const p=DB.get('produtos',f.produtoId); const q=+f.qtd||0; if(!p||q<=0)return; itens.push({produtoId:p.id,nome:p.nome,qtd:q,preco:p.custo,custo:p.custo}); total+=q*(+p.custo||0); });
   if(!itens.length){ toast('Ajuste as quantidades da lista','err'); return; }
-  if(!confirm(`Gerar pedido de compra com ${itens.length} item(ns)?`)) return;
-  DB.insert('compras',{fornecedorNome:'Fornecedor',data:today(),situacao:'pendente',total:Math.round(total*100)/100,itens});
-  DB.all('listaPedidos').slice().forEach(x=>DB.remove('listaPedidos',x.id));
-  toast('Pedido de compra gerado a partir da lista','ok'); viewListaPedidos(); }
-function viewListaPedidos(){ const lista=DB.all('listaPedidos');
-  const total=lista.reduce((s,f)=>{ const p=DB.get('produtos',f.produtoId); return s+((+f.qtd||0)*((p&&+p.custo)||0)); },0);
-  const totItens=lista.reduce((s,f)=>s+(+f.qtd||0),0);
+  if(!confirm(`Gerar pedido de compra com ${itens.length} item(ns)${id?(' da lista "'+nome+'"'):''}?`)) return;
+  const reg={fornecedorNome:'Fornecedor',data:today(),situacao:'pendente',total:Math.round(total*100)/100,itens}; if(id) reg.obs='Lista de pedidos: '+nome;
+  DB.insert('compras',reg);
+  lista.forEach(x=>DB.remove('listaPedidos',x.id));
+  try{ closeModal(); }catch(e){} toast('Pedido de compra gerado a partir da lista'+(id?(' "'+nome+'"'):''),'ok'); listaPedRefresh(); }
+function listaPedCardHTML(l){ const r=listaPedResumo(l.itens); const id=esc(l.id);
+  return `<div class="card card-pad" data-lista="${id}">
+     <div style="display:flex;gap:8px;align-items:flex-end">
+       <div class="field" style="margin:0;flex:1"><label>Nome da lista</label><input class="lp-nome" value="${esc(l.nome)}" maxlength="60" autocomplete="off" title="Clique para mudar o nome; em branco, vira Lista 1, 2, 3…" style="font-weight:700" onchange="listaPedRenomear('${id}',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"></div>
+       <button class="btn-icon btn-ghost" style="color:var(--neg)" title="Excluir esta lista" onclick="listaPedExcluir('${id}')">${ico('trash')}</button>
+     </div>
+     <div style="font-size:20px;font-weight:800;margin-top:10px">${NUM(r.n)} produto(s)</div>
+     <div class="t-mut" style="font-size:12.5px">${NUM(r.un)} unidade(s) · custo estimado <b style="color:var(--ink)">${BRL(r.total)}</b></div>
+     <div class="t-mut" style="font-size:11.5px;margin-top:2px">${l.por?('criada por '+esc(l.por)+' · '):''}${l.criadaEm?fDate(String(l.criadaEm).slice(0,10)):''}</div>
+     <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+       <button class="btn btn-amber btn-sm" onclick="listaPedProdutos('${id}')">${ico('cart')} Ver produtos</button>
+       <button class="btn btn-ghost btn-sm" onclick="listaPedCotacao('${id}')">${ico('doc')} Enviar para Cotações</button>
+       <button class="btn btn-primary btn-sm" onclick="listaPedGerarCompra('${id}')">${ico('cart')} Gerar pedido de compra</button>
+     </div></div>`; }
+function viewListaPedidos(){ const lista=listaPedDaLista(''); const g=listaPedResumo(lista); const listas=listaPedListas();
   document.getElementById('view').innerHTML=`
    <div class="bi-banner" style="margin-bottom:14px"><div>${ico('cart')}</div>
-     <div><b>Lista de Pedidos de Compra</b><p>Monte a lista de reposição a partir da <b>Sugestão de Compra</b> e dos <b>Produtos em Falta</b>. Depois <b>acesse os produtos da lista</b> para conferir e ajustar as quantidades, e então envie para cotação ou gere o pedido de compra.</p></div></div>
+     <div><b>Lista de Pedidos de Compra</b><p>A <b>lista de reposição</b> vem da Sugestão de Compra e dos Produtos em Falta. As <b>listas separadas</b> nascem em Produtos em Falta: marque os produtos, encaminhe e dê um nome. Em cada lista, <b>veja os produtos</b>, ajuste as quantidades e envie para cotação ou gere o pedido de compra.</p></div></div>
    <div class="card card-pad" style="margin-bottom:14px;max-width:680px">
      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-       <div><div class="t-mut" style="font-size:12.5px">Lista de reposição atual</div><div style="font-size:22px;font-weight:800">${NUM(lista.length)} produto(s)</div><div class="t-mut" style="font-size:12.5px">${NUM(totItens)} unidade(s) · custo estimado <b style="color:var(--ink)">${BRL(total)}</b></div></div>
+       <div><div class="t-mut" style="font-size:12.5px">Lista de reposição atual</div><div style="font-size:22px;font-weight:800">${NUM(g.n)} produto(s)</div><div class="t-mut" style="font-size:12.5px">${NUM(g.un)} unidade(s) · custo estimado <b style="color:var(--ink)">${BRL(g.total)}</b></div></div>
        <button class="btn btn-amber" onclick="listaPedProdutos()">${ico('cart')} Acessar produtos da lista</button>
      </div>
      <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;align-items:center">
@@ -15229,11 +15329,18 @@ function viewListaPedidos(){ const lista=DB.all('listaPedidos');
        <button class="btn btn-ghost btn-sm" ${lista.length?'':'disabled'} onclick="listaPedCotacao()">${ico('doc')} Enviar para Cotações</button>
        <button class="btn btn-primary btn-sm" ${lista.length?'':'disabled'} onclick="listaPedGerarCompra()">${ico('cart')} Gerar pedido de compra</button>
      </div>
-   </div>`;
+   </div>
+   <div style="display:flex;align-items:center;gap:10px;margin:20px 0 10px;flex-wrap:wrap"><h3 style="font-size:15px;margin:0">Listas separadas</h3><span class="tag" style="font-size:11px">${listas.length}</span>
+     <span class="t-mut" style="font-size:12px">Para criar uma: em Produtos em Falta, marque os produtos e clique em "Encaminhar para Lista de Pedidos".</span>
+     <div class="spacer"></div><button class="btn btn-ghost btn-sm" onclick="go('faltas')">${ico('alert')} Ir para Produtos em Falta</button></div>
+   ${listas.length?`<div id="lp-listas" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px">${listas.map(listaPedCardHTML).join('')}</div>`
+     :`<div class="card"><div class="empty" style="padding:30px">${ico('cart')}<h4>Nenhuma lista separada</h4><p class="t-mut">As listas com nome aparecem aqui, cada uma com o botão "Ver produtos".</p></div></div>`}`;
 }
-function listaPedProdutos(){ openModal(`<div class="modal-head"><h3>${ico('cart')} Produtos da lista</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div><div class="modal-body" id="lp-modal-body">${listaPedProdBody()}</div>`, true); }
-function listaPedRefresh(){ const mb=document.getElementById('lp-modal-body'); if(mb){ mb.innerHTML=listaPedProdBody(); } try{ if(typeof STATE!=='undefined'&&STATE.route==='pedcompra'&&!mb) viewListaPedidos(); }catch(e){window.__es&&__es(e)} }
-function listaPedProdBody(){ const lista=DB.all('listaPedidos');
+function listaPedProdutos(id){ id=id||''; LISTAPED.atual=id; LISTAPED.meta=id?listaPedMeta(id):null;
+  openModal(`<div class="modal-head"><h3>${ico('cart')} Produtos da lista${id?(' — <span id="lp-modal-nome">'+esc(listaPedNomeDe(id))+'</span>'):''}</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div><div class="modal-body" id="lp-modal-body">${listaPedProdBody()}</div>`, true); }
+function listaPedRefresh(){ const mb=document.getElementById('lp-modal-body'); if(mb){ mb.innerHTML=listaPedProdBody(); const t=document.getElementById('lp-modal-nome'); if(t) t.textContent=listaPedNomeDe(LISTAPED.atual); }
+  try{ if(typeof STATE!=='undefined'){ if(STATE.route==='pedcompra') viewListaPedidos(); else if(STATE.route==='faltas') viewProdutosFalta(); } }catch(e){window.__es&&__es(e)} }
+function listaPedProdBody(){ const id=LISTAPED.atual||''; const lista=listaPedDaLista(id);
   const total=lista.reduce((s,f)=>{ const p=DB.get('produtos',f.produtoId); return s+((+f.qtd||0)*((p&&+p.custo)||0)); },0);
   return `<div style="position:relative;margin-bottom:12px"><div class="search">${ico('search','')}<input id="lp-q" placeholder="Buscar produto para incluir na lista…" oninput="listaPedSearch(this.value)" autocomplete="off" onkeydown="ddKeyNav(event,'lp-dd')"></div><div id="lp-dd" style="position:relative"></div></div>
    ${lista.length?`<div class="tbl-wrap"><table style="width:100%"><thead><tr><th>Produto</th><th>SKU</th><th class="t-right">Estoque</th><th class="t-right">Qtd a comprar</th><th class="t-right">Custo</th><th class="t-right">Subtotal</th><th></th></tr></thead><tbody>
@@ -15244,7 +15351,9 @@ function listaPedProdBody(){ const lista=DB.all('listaPedidos');
        <td class="t-right">${BRL(p.custo||0)}</td><td class="t-right t-strong">${BRL(sub)}</td>
        <td class="t-right" style="white-space:nowrap"><button class="btn-icon btn-ghost" onclick="prodForm('${f.produtoId}')" title="Ver produto">${ico('rep')}</button><button class="btn-icon btn-ghost" style="color:var(--neg)" onclick="listaPedDel('${f.id}')" title="Remover da lista">${ico('trash')}</button></td>
      </tr>`; }).join('')}
-   </tbody><tfoot><tr><td colspan="5" class="t-right t-strong">Total estimado (custo)</td><td class="t-right t-strong">${BRL(total)}</td><td></td></tr></tfoot></table></div>`:`<div class="empty" style="padding:36px">${ico('cart')}<h4>Lista vazia</h4><p class="t-mut">Busque um produto acima para incluir, ou use "Trazer da Sugestão / Produtos em Falta" na tela anterior.</p></div>`}`;
+   </tbody><tfoot><tr><td colspan="5" class="t-right t-strong">Total estimado (custo)</td><td class="t-right t-strong">${BRL(total)}</td><td></td></tr></tfoot></table></div>
+   ${id?`<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="listaPedCotacao('${esc(id)}')">${ico('doc')} Enviar para Cotações</button><button class="btn btn-primary btn-sm" onclick="listaPedGerarCompra('${esc(id)}')">${ico('cart')} Gerar pedido de compra</button></div>`:''}`
+   :`<div class="empty" style="padding:36px">${ico('cart')}<h4>Lista vazia</h4><p class="t-mut">Busque um produto acima para incluir${id?'.':', ou use "Trazer da Sugestão / Produtos em Falta" na tela anterior.'}</p></div>`}`;
 }
 /* ===================================================================
    PAGAMENTO FUTURO (ficha) — notas em aberto
