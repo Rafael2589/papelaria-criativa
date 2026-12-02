@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v02/12-A',
+  versao: 'v02/12-B',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -568,8 +568,13 @@ svg.gfx{width:auto;height:auto;max-width:100%}
 .meta-hero .meta-fat{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;margin-right:14px} .meta-hero .meta-fat .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;display:flex;align-items:center;gap:2px} .meta-hero .meta-fat b{font-size:20px;font-weight:800;letter-spacing:-.3px}
 .meta-trilho{position:relative;height:12px;border-radius:99px;background:var(--surface-2);overflow:visible;margin:14px 0 6px}
 .meta-trilho .fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;min-width:4px}
-.meta-trilho .ritmo{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--muted);opacity:.55;border-radius:2px}
-.meta-trilho .ritmo::after{content:'';position:absolute;left:-3px;top:-4px;width:8px;height:8px;border-radius:99px;background:var(--muted);opacity:.9}
+.meta-trilho .ritmo{position:absolute;top:-6px;bottom:-6px;width:3px;margin-left:-1.5px;background:var(--ink);border-radius:2px;box-shadow:0 0 0 2px var(--surface,#fff);z-index:2}
+.meta-trilho .ritmo::after{content:'';position:absolute;left:-3.5px;top:-6px;width:10px;height:10px;border-radius:99px;background:var(--ink);box-shadow:0 0 0 2px var(--surface,#fff)}
+.meta-trilho .ritmo-lb{position:absolute;bottom:calc(100% + 13px);white-space:nowrap;font-size:11px;font-weight:700;line-height:1.2;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 7px;z-index:3}
+.meta-trilho .ritmo-lb .tnum{font-weight:800}
+.meta-trilho.com-pino{margin-top:38px}
+.meta-trilho .fill.hoje{opacity:.38}
+.meta-leg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap} .meta-leg i{display:inline-block;width:14px;height:8px;border-radius:99px}
 /* ===== TRAVA DE SINCRONIZAÇÃO (cortina da abertura) ===== */
 #sync-gate{position:fixed;inset:0;z-index:3000;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.72);backdrop-filter:blur(3px)}
 #sync-gate .sg-box{background:var(--surface);color:var(--text);border-radius:14px;padding:28px 30px;max-width:460px;width:calc(100% - 32px);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)}
@@ -3598,8 +3603,15 @@ function metaMesNumeros(ym){ const hoje=today(); ym=ym||hoje.slice(0,7); const m
   const esperado=Math.round(metaDia*dFechados*100)/100;                // quanto o ritmo pedia até o último dia fechado
   const dif=Math.round((fatFechado-esperado)*100)/100;                 // à frente (+) ou atrás (−) do ritmo
   const noRitmo=esperado>0?(fatFechado/esperado):(fat>0?1:0);
+  /* v02/12-B — O PINO DA BARRA. A barra mostra tudo o que já foi vendido (com hoje); então o pino fica onde o acumulado
+     precisa estar no FIM DE HOJE para a loja seguir no ritmo da meta (meta por dia × dias úteis até hoje, hoje incluído).
+     Barra passou do pino = à frente do ritmo; barra antes do pino = falta vender para alcançar o ritmo. Em dia fechado
+     (domingo/feriado) o pino fica no último dia útil fechado. */
+  const dAteHoje=Math.min(du, dFechados+(hojeUtil?1:0));
+  const esperadoHoje=Math.round(metaDia*dAteHoje*100)/100;
+  const difHoje=Math.round((fat-esperadoHoje)*100)/100;               // barra − pino: + à frente, − atrás
   const projecao=dFechados>0?Math.round(Math.max(fat, fatFechado/dFechados*du)*100)/100:0;   // média dos dias fechados × dias úteis do mês (nunca menos do que já vendeu)
-  return {ym, meta, vendas, fat, vHoje, fatHoje, du, dr, hojeUtil, dFechados, fatFechado, metaDia, falta, faltaFechado, porDia, mediaDia, esperado, dif, noRitmo, projecao}; }
+  return {ym, meta, vendas, fat, vHoje, fatHoje, du, dr, hojeUtil, dFechados, fatFechado, metaDia, falta, faltaFechado, porDia, mediaDia, esperado, dif, noRitmo, projecao, dAteHoje, esperadoHoje, difHoje}; }
 function metaMesCard(){
   const N=metaMesNumeros(); const {meta, ym, vendas, fat, vHoje, fatHoje, du, dr, hojeUtil, fatFechado, metaDia, falta, porDia, mediaDia, esperado, dif, noRitmo, projecao}=N;
   const hoje=today(); const dCorridos=N.dFechados;
@@ -3611,7 +3623,8 @@ function metaMesCard(){
   const sitTxt = pctReal>=100 ? 'Meta batida'
                : (esperado<=0 ? 'O mês está começando'
                : (noRitmo>=1 ? 'No ritmo da meta' : (noRitmo>=0.8 ? 'Um pouco atrás do ritmo' : 'Atrás do ritmo')));
-  const pctRitmo=meta>0?Math.max(0,Math.min(100,esperado/meta*100)):0;
+  const {esperadoHoje}=N; const pctRitmo=meta>0?Math.max(0,Math.min(100,esperadoHoje/meta*100)):0;   // v02/12-B: o pino é o ritmo até o fim de hoje
+  const pctFechado=meta>0?Math.max(0,Math.min(pct,fatFechado/meta*100)):0; const temPino=esperadoHoje>0&&pctReal<100;
   const relBtn=k=>k?`<button class="btn-icon btn-ghost no-print" onclick="metaRelAbrir('${k}')" title="Ver o relatório que forma este número" style="width:20px;height:20px;padding:0;vertical-align:middle;color:#2563eb;opacity:.75">${ico('rep')}</button>`:'';
   const item=(l,v,c,sub,tip,rel)=>`<div class="meta-it">
       <div class="l"${tip?` title="${esc(tip)}"`:''}>${l}${tip?'<span style="cursor:help;opacity:.6">ⓘ</span>':''}${relBtn(rel)}</div>
@@ -3630,16 +3643,22 @@ function metaMesCard(){
       <span class="meta-fat" title="Faturamento do mês até agora (vendas concluídas, inclusive a prazo)"><span class="l">Faturado no mês ${relBtn('faturamento')}</span><b class="tnum" style="color:${cor}">${BRL(fat)}</b></span>
       <span class="tag ${pctReal>=100?'pos':(noRitmo>=1?'pos':(noRitmo>=0.8?'warn':'neg'))}">${sitTxt}</span>
     </div>
-    <div class="meta-trilho" title="A barra é o quanto da meta já foi vendido (com as vendas de hoje). O marcador cinza é onde a loja deveria estar no fechamento do último dia útil (${BRL(esperado)}) para bater a meta no fim do mês.">
-      <div class="fill" style="width:${pct.toFixed(2)}%;background:${cor}"></div>
-      ${esperado>0&&pctReal<100?`<div class="ritmo" style="left:${pctRitmo.toFixed(2)}%"></div>`:''}
+    <div class="meta-trilho${temPino?' com-pino':''}" title="A barra é o quanto da meta já foi vendido${hojeUtil?' (parte clara = vendas de hoje)':''}. O pino é onde o faturamento do mês precisa estar ${hojeUtil?'no fim de hoje':'neste ponto do mês'} para seguir o ritmo da meta: ${BRL(esperadoHoje)} (${BRL(metaDia)} por dia útil × ${N.dAteHoje}). Barra depois do pino = à frente do ritmo; antes do pino = atrás.">
+      ${hojeUtil&&fatHoje>0?`<div class="fill hoje" style="width:${pct.toFixed(2)}%;background:${cor}"></div><div class="fill" style="width:${pctFechado.toFixed(2)}%;background:${cor}${fatFechado>0?'':';min-width:0'}"></div>`
+        :`<div class="fill" style="width:${pct.toFixed(2)}%;background:${cor}"></div>`}
+      ${temPino?`<div class="ritmo" style="left:${pctRitmo.toFixed(2)}%"></div>
+      <div class="ritmo-lb" style="${pctRitmo>75?`right:${(100-pctRitmo).toFixed(2)}%;transform:translateX(14px)`:(pctRitmo<25?`left:${pctRitmo.toFixed(2)}%;transform:translateX(-14px)`:`left:${pctRitmo.toFixed(2)}%;transform:translateX(-50%)`)}">ritmo ${hojeUtil?'até hoje':'da meta'}: <span class="tnum">${BRL(esperadoHoje)}</span></div>`:''}
     </div>
-    <div class="t-mut" style="font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <span>${esperado>0
-        ? `${dCorridos===1?'No <b>1</b> dia útil já fechado':`Nos <b>${dCorridos}</b> dias úteis já fechados`} o ritmo pedia <b class="tnum">${BRL(esperado)}</b> e a loja vendeu <b class="tnum">${BRL(fatFechado)}</b> — <b class="tnum" style="color:${dif>=0?'var(--pos)':'var(--neg)'}">${BRL(Math.abs(dif))} ${dif>=0?'à frente':'atrás'}</b>${hojeUtil?' <span title="As vendas de hoje entram no ritmo quando o dia fechar">· hoje ainda em andamento</span>':''}`
-        : 'O mês está começando — ainda não há ritmo para comparar'}</span>
+    <div class="t-mut" style="font-size:12px;display:flex;justify-content:space-between;gap:6px 14px;flex-wrap:wrap">
+      <span>${temPino
+        ? `<b style="color:var(--ink)">Pino:</b> para seguir o ritmo da meta o mês precisa ${hojeUtil?'fechar hoje em':'estar em'} <b class="tnum">${BRL(esperadoHoje)}</b> (${N.dAteHoje===1?'1 dia útil':N.dAteHoje+' dias úteis'} × ${BRL(metaDia)}) — a loja está em <b class="tnum">${BRL(fat)}</b>: <b class="tnum" style="color:${N.difHoje>=0?'var(--pos)':'var(--neg)'}">${N.difHoje>=0?`${BRL(N.difHoje)} à frente`:(hojeUtil?`faltam ${BRL(-N.difHoje)} para alcançar o ritmo de hoje`:`${BRL(-N.difHoje)} atrás`)}</b>`
+        : (pctReal>=100?'Meta do mês batida.':'O mês está começando — ainda não há ritmo para comparar')}</span>
       <span>${dr>0?`${dr} de ${du} dias úteis pela frente${hojeUtil?' (contando hoje)':''}`:'não há mais dia útil no mês'}</span>
     </div>
+    ${esperado>0&&hojeUtil?`<div class="t-mut" style="font-size:12px;margin-top:4px;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center">
+      <span>Até o último dia fechado (${dCorridos===1?'1 dia útil':dCorridos+' dias úteis'}): ritmo pedia <b class="tnum">${BRL(esperado)}</b> · vendeu <b class="tnum">${BRL(fatFechado)}</b> — <b class="tnum" style="color:${dif>=0?'var(--pos)':'var(--neg)'}">${BRL(Math.abs(dif))} ${dif>=0?'à frente':'atrás'}</b></span>
+      ${fatHoje>0?`<span class="meta-leg"><i style="background:${cor}"></i>dias fechados</span><span class="meta-leg"><i style="background:${cor};opacity:.38"></i>hoje</span>`:''}
+    </div>`:''}
     <div class="meta-grid">
       ${item('Faturamento do dia',BRL(fatHoje),fatHoje>0?'#15803d':'',
         `${vHoje.length?`${vHoje.length} venda(s) hoje (loja toda) · ${fDate(hoje)}`:'nenhuma venda concluída hoje'}${metaDia>0?` · meta do dia ${BRL(metaDia)}`:''}`,
