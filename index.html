@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v01/12-B',
+  versao: 'v02/12-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -3426,8 +3426,8 @@ function metaRelDias(ym, meta){
   const out=[];
   for(let d=1; d<=nd; d++){
     const dt=ym+'-'+String(d).padStart(2,'0'); const dow=new Date(y,m,d).getDay();
-    const util=dow!==0; const fat=Math.round((porDia[dt]||0)*100)/100;
-    out.push({data:dt, util, futuro:dt>hoje, fat, meta:util?Math.round(metaDia*100)/100:0,
+    const util=diaTrabalhado(y,m,d); const fat=Math.round((porDia[dt]||0)*100)/100;   // v02/12-A: feriado do calendário da loja também é dia fechado
+    out.push({data:dt, util, futuro:dt>hoje, hoje:dt===hoje, fat, meta:util?Math.round(metaDia*100)/100:0,
       dif:Math.round((fat-(util?metaDia:0))*100)/100});
   }
   return out; }
@@ -3548,13 +3548,13 @@ function metaRelAbrir(chave){
     const ds=metaRelDias(ym, meta);
     const fatTot=Math.round(ds.reduce((s,d)=>s+d.fat,0)*100)/100;
     const falta=Math.max(0, Math.round((meta-fatTot)*100)/100);
-    const dr=mesDiasUteisRestantes(ym); const porDia=(falta>0&&dr>0)?falta/dr:0;
+    const _N=metaMesNumeros(ym); const dr=_N.dr; const porDia=_N.porDia;   // v02/12-A: a mesma conta do quadro
     const DOW=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
     corpo = `<div class="tbl-wrap"><table><thead><tr><th>Dia</th><th></th><th class="t-right">Meta do dia</th><th class="t-right">Vendido</th><th class="t-right">Diferença</th></tr></thead><tbody>
         ${ds.map(d=>{ const dow=DOW[new Date(+d.data.slice(0,4), +d.data.slice(5,7)-1, +d.data.slice(8,10)).getDay()];
           const cor=d.dif>=0?'var(--pos)':'var(--neg)';
           return `<tr style="${d.util?'':'opacity:.45'}"><td class="tnum">${fDate(d.data)}</td>
-            <td class="t-mut" style="font-size:12px">${dow}${d.util?'':' · fechado'}${d.futuro?' · a realizar':''}</td>
+            <td class="t-mut" style="font-size:12px">${dow}${d.util?'':' · fechado'}${d.futuro?' · a realizar':''}${d.hoje?' · <b>hoje, em andamento</b>':''}</td>
             <td class="t-right tnum t-mut">${d.util?BRL(d.meta):'—'}</td>
             <td class="t-right tnum t-strong">${d.fat?BRL(d.fat):'—'}</td>
             <td class="t-right tnum" style="color:${cor}">${(d.util&&!d.futuro)?((d.dif>=0?'+':'')+BRL(d.dif)):'—'}</td></tr>`; }).join('')}
@@ -3563,7 +3563,7 @@ function metaRelAbrir(chave){
           <td class="t-right tnum">${BRL(fatTot)}</td>
           <td class="t-right tnum" style="color:${fatTot-meta>=0?'var(--pos)':'var(--neg)'}">${(fatTot-meta>=0?'+':'')+BRL(Math.round((fatTot-meta)*100)/100)}</td></tr></tfoot></table></div>`;
     rodape = falta>0
-      ? `Falta <b style="color:var(--neg)">${BRL(falta)}</b> · restam <b>${dr}</b> dia(s) útil(eis) · precisa de <b>${BRL(porDia)}</b> por dia`
+      ? `Falta <b style="color:var(--neg)">${BRL(falta)}</b> · restam <b>${dr}</b> dia(s) útil(eis)${_N.hojeUtil?', contando hoje':''} · precisa de <b>${BRL(porDia)}</b> por dia${_N.hojeUtil?` <span class="t-mut">(o que faltava no fechamento do último dia útil, ${BRL(_N.faltaFechado)}, ÷ ${dr})</span>`:''}`
       : `<b style="color:var(--pos)">Meta batida!</b> Vendido ${BRL(fatTot)} de ${BRL(meta)}`;
   }
   openModal(`<div class="modal-head"><h3>${ico('rep')} ${esc(cfg.titulo)} — ${esc(chave==='hoje'?fDate(today()):mesTxt)}</h3><button class="btn-icon btn-ghost no-print" onclick="closeModal()">${ico('x')}</button></div>
@@ -3575,29 +3575,37 @@ function metaRelAbrir(chave){
    <div class="modal-foot no-print"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
      <button class="btn btn-primary" onclick="printArea('meta-rel-print')">${ico('print')} Imprimir / Salvar PDF</button></div>`, true); }
 
-function metaMesCard(){
-  const meta=metaMensalLoja(); const ym=today().slice(0,7);
+/* v02/12-A — OS NÚMEROS DE RITMO DO MÊS USAM SÓ OS DIAS ÚTEIS JÁ FECHADOS.
+   Antes, o faturamento do mês (que já inclui as vendas de HOJE) era dividido pelos dias úteis ANTERIORES a hoje: no dia 2,
+   dois dias de venda viravam "média de 1 dia" — a média, o "à frente do ritmo" e a projeção saíam inflados, e o
+   "precisa por dia" contava hoje como dia inteiro depois de já ter descontado o que hoje vendeu.
+   Agora: média, ritmo e projeção = só os dias fechados; hoje aparece à parte ("Faturamento do dia");
+   "precisa por dia" = o que faltava no fechamento do último dia útil ÷ os dias que restam, contando hoje. */
+function metaMesNumeros(ym){ const hoje=today(); ym=ym||hoje.slice(0,7); const mesAtual=(hoje.slice(0,7)===ym); const meta=metaMensalLoja();
   const vendas=DB.all('vendas').filter(v=>vendaConcluida(v) && (v.data||'').slice(0,7)===ym);
   const fat=Math.round(vendas.reduce((s,v)=>s+vendaFaturamento(v),0)*100)/100;
-  const hoje=today(); const vHoje=vendas.filter(v=>(v.data||'').slice(0,10)===hoje); const fatHoje=Math.round(vHoje.reduce((s,v)=>s+vendaFaturamento(v),0)*100)/100;
+  const vHoje=mesAtual?vendas.filter(v=>(v.data||'').slice(0,10)===hoje):[]; const fatHoje=Math.round(vHoje.reduce((s,v)=>s+vendaFaturamento(v),0)*100)/100;
+  const hojeUtil=mesAtual && diaTrabalhado(+hoje.slice(0,4), +hoje.slice(5,7)-1, +hoje.slice(8,10));
+  const du=mesDiasUteis(ym); let dr=mesAtual?mesDiasUteisRestantes(ym):(ym<hoje.slice(0,7)?0:du);   // dr conta HOJE quando hoje é dia trabalhado
+  if(hojeUtil && du>0 && dr<1) dr=1;   // quantidade de dias FIXADA menor que a do calendário: se a loja abre hoje, hoje ainda é dia de venda (antes aparecia "não há dia útil restante")
+  const dFechados=Math.max(0,du-dr);                                   // dias úteis já ENCERRADOS (hoje ainda está em andamento)
+  const fatFechado=Math.round((hojeUtil?(fat-fatHoje):fat)*100)/100;   // vendido nos dias encerrados
+  const metaDia=du>0?meta/du:0;
+  const falta=Math.max(0,Math.round((meta-fat)*100)/100);              // o que falta AGORA (já descontadas as vendas de hoje)
+  const faltaFechado=Math.max(0,Math.round((meta-fatFechado)*100)/100);
+  const porDia=(falta>0&&dr>0)?Math.round(faltaFechado/dr*100)/100:0;   // por dia útil, de hoje até o fim do mês
+  const mediaDia=dFechados>0?Math.round(fatFechado/dFechados*100)/100:0;
+  const esperado=Math.round(metaDia*dFechados*100)/100;                // quanto o ritmo pedia até o último dia fechado
+  const dif=Math.round((fatFechado-esperado)*100)/100;                 // à frente (+) ou atrás (−) do ritmo
+  const noRitmo=esperado>0?(fatFechado/esperado):(fat>0?1:0);
+  const projecao=dFechados>0?Math.round(Math.max(fat, fatFechado/dFechados*du)*100)/100:0;   // média dos dias fechados × dias úteis do mês (nunca menos do que já vendeu)
+  return {ym, meta, vendas, fat, vHoje, fatHoje, du, dr, hojeUtil, dFechados, fatFechado, metaDia, falta, faltaFechado, porDia, mediaDia, esperado, dif, noRitmo, projecao}; }
+function metaMesCard(){
+  const N=metaMesNumeros(); const {meta, ym, vendas, fat, vHoje, fatHoje, du, dr, hojeUtil, fatFechado, metaDia, falta, porDia, mediaDia, esperado, dif, noRitmo, projecao}=N;
+  const hoje=today(); const dCorridos=N.dFechados;
   const pctReal=meta>0?fat/meta*100:0; const pct=Math.max(0,Math.min(100,pctReal));
-  const falta=Math.max(0,Math.round((meta-fat)*100)/100);
   const MES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const mesNome=MES[+ym.slice(5,7)-1]||''; const ano=ym.slice(0,4);
-  const du=mesDiasUteis(ym), dr=mesDiasUteisRestantes(ym);
-  const dCorridos=Math.max(0,du-dr);                       // dias úteis que já passaram (incluindo hoje)
-  const metaDia=du>0?meta/du:0;
-  const porDia=(falta>0&&dr>0)?falta/dr:0;
-  const mediaDia=dCorridos>0?Math.round(fat/dCorridos*100)/100:0;
-  /* O RITMO: quanto já deveria ter sido vendido a esta altura do mês. É com isso
-     que a cor do quadro se decide — comparar 3 dias de vendas com a meta do mês
-     inteiro só produziria vermelho todo dia 3, o que não informa nada. */
-  const esperado=Math.round(metaDia*dCorridos*100)/100;
-  const dif=Math.round((fat-esperado)*100)/100;            // à frente (+) ou atrás (−) do ritmo
-  const noRitmo=esperado>0?(fat/esperado):(fat>0?1:0);
-  /* PROJEÇÃO: onde o mês termina se a loja seguir vendendo no ritmo de hoje.
-     É estimativa, não promessa — por isso vem rotulada como "no ritmo atual". */
-  const projecao=dCorridos>0?Math.round(mediaDia*du*100)/100:0;
   const cor = pctReal>=100 ? '#15803d'
             : (noRitmo>=1 ? '#15803d' : (noRitmo>=0.8 ? '#f59e0b' : '#e2564d'));
   const sitTxt = pctReal>=100 ? 'Meta batida'
@@ -3622,34 +3630,34 @@ function metaMesCard(){
       <span class="meta-fat" title="Faturamento do mês até agora (vendas concluídas, inclusive a prazo)"><span class="l">Faturado no mês ${relBtn('faturamento')}</span><b class="tnum" style="color:${cor}">${BRL(fat)}</b></span>
       <span class="tag ${pctReal>=100?'pos':(noRitmo>=1?'pos':(noRitmo>=0.8?'warn':'neg'))}">${sitTxt}</span>
     </div>
-    <div class="meta-trilho" title="A barra é o quanto da meta já foi vendido. O marcador cinza é onde a loja deveria estar hoje (${BRL(esperado)}) para bater a meta no fim do mês.">
+    <div class="meta-trilho" title="A barra é o quanto da meta já foi vendido (com as vendas de hoje). O marcador cinza é onde a loja deveria estar no fechamento do último dia útil (${BRL(esperado)}) para bater a meta no fim do mês.">
       <div class="fill" style="width:${pct.toFixed(2)}%;background:${cor}"></div>
       ${esperado>0&&pctReal<100?`<div class="ritmo" style="left:${pctRitmo.toFixed(2)}%"></div>`:''}
     </div>
     <div class="t-mut" style="font-size:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <span>${esperado>0
-        ? `O ritmo pedia <b class="tnum">${BRL(esperado)}</b> a esta altura — a loja está <b class="tnum" style="color:${dif>=0?'var(--pos)':'var(--neg)'}">${BRL(Math.abs(dif))} ${dif>=0?'à frente':'atrás'}</b>`
+        ? `${dCorridos===1?'No <b>1</b> dia útil já fechado':`Nos <b>${dCorridos}</b> dias úteis já fechados`} o ritmo pedia <b class="tnum">${BRL(esperado)}</b> e a loja vendeu <b class="tnum">${BRL(fatFechado)}</b> — <b class="tnum" style="color:${dif>=0?'var(--pos)':'var(--neg)'}">${BRL(Math.abs(dif))} ${dif>=0?'à frente':'atrás'}</b>${hojeUtil?' <span title="As vendas de hoje entram no ritmo quando o dia fechar">· hoje ainda em andamento</span>':''}`
         : 'O mês está começando — ainda não há ritmo para comparar'}</span>
-      <span>${dr>0?`${dr} de ${du} dias úteis pela frente`:'último dia útil do mês'}</span>
+      <span>${dr>0?`${dr} de ${du} dias úteis pela frente${hojeUtil?' (contando hoje)':''}`:'não há mais dia útil no mês'}</span>
     </div>
     <div class="meta-grid">
       ${item('Faturamento do dia',BRL(fatHoje),fatHoje>0?'#15803d':'',
         `${vHoje.length?`${vHoje.length} venda(s) hoje (loja toda) · ${fDate(hoje)}`:'nenhuma venda concluída hoje'}${metaDia>0?` · meta do dia ${BRL(metaDia)}`:''}`,
         'Valor cheio das vendas concluídas hoje (PDV e pedidos faturados), inclusive a prazo.','hoje')}
       ${item('Média por dia',BRL(mediaDia),'',
-        dCorridos>0?`média dos ${dCorridos} dia(s) úteis já corridos`:'ainda sem dia útil fechado',
-        'Quanto a loja está vendendo, em média, por dia útil já decorrido do mês.','faturamento')}
+        dCorridos>0?`${BRL(fatFechado)} em ${dCorridos===1?'1 dia útil já fechado':dCorridos+' dias úteis já fechados'}${hojeUtil?' · hoje não entra':''}`:'ainda sem dia útil fechado',
+        'Quanto a loja vendeu, em média, por dia útil já FECHADO do mês. O dia de hoje só entra na média depois de encerrado.','faturamento')}
       ${item('Precisa por dia', falta>0?(dr>0?BRL(porDia):'—'):'Meta batida! 🎉',
-        falta>0?(porDia>mediaDia?'#e2564d':'#15803d'):'#15803d',
-        falta>0?(dr>0?`nos ${dr} dia(s) úteis que restam · meta original ${BRL(metaDia)}/dia`:'não há dia útil restante')
+        falta>0?(dCorridos>0?(porDia>mediaDia?'#e2564d':'#15803d'):''):'#15803d',
+        falta>0?(dr>0?(hojeUtil?`${BRL(N.faltaFechado)} que faltavam no início de hoje ÷ ${dr===1?'1 dia útil':dr+' dias úteis'}, contando hoje`:`${BRL(falta)} ÷ ${dr===1?'1 dia útil que resta':dr+' dias úteis que restam'}`)+` · meta original ${BRL(metaDia)}/dia`:'não há dia útil restante')
                :`${BRL(fat-meta)} acima da meta`,
-        'Quanto precisa sair por dia útil, daqui até o fim do mês, para a meta ser batida. Compare com a "Média por dia" ao lado.','metadia')}
+        'Quanto precisa sair por dia útil, de hoje até o fim do mês, para a meta ser batida: o que faltava no fechamento do último dia útil, dividido pelos dias que restam (hoje incluído). Compare com a "Média por dia" ao lado e com o "Faturamento do dia".','metadia')}
       ${item('Falta para bater', falta>0?BRL(falta):BRL(0), falta>0?'':'#15803d',
-        falta>0?`de ${BRL(meta)} de meta`:'meta cumprida no mês','','falta')}
+        falta>0?`de ${BRL(meta)} de meta${hojeUtil&&fatHoje>0?' · já com as vendas de hoje':''}`:'meta cumprida no mês','','falta')}
       ${item('Projeção do mês', dCorridos>0?BRL(projecao):'—',
         dCorridos>0?(projecao>=meta?'#15803d':'#b45309'):'',
-        dCorridos>0?`no ritmo atual · ${projecao>=meta?`<span class="tag pos" style="font-size:9.5px">bate a meta</span>`:`<span class="tag warn" style="font-size:9.5px">${PCT(meta>0?projecao/meta*100:0)} da meta</span>`}`:'sem dias suficientes para projetar',
-        'Onde o mês termina SE a loja mantiver o ritmo atual até o último dia útil. É estimativa, não garantia.','meta')}
+        dCorridos>0?`média dos dias fechados × ${du} dias úteis · ${projecao>=meta?`<span class="tag pos" style="font-size:9.5px">bate a meta</span>`:`<span class="tag warn" style="font-size:9.5px">${PCT(meta>0?projecao/meta*100:0)} da meta</span>`}`:'sem dias suficientes para projetar',
+        'Onde o mês termina SE a loja mantiver, até o último dia útil, a média dos dias já fechados. É estimativa, não garantia.','meta')}
     </div>`
     :`<div class="empty" style="padding:22px"><p class="t-mut" style="margin-bottom:10px">Nenhuma meta cadastrada. Defina a meta mensal de vendas para acompanhar o progresso.</p><button class="btn btn-amber btn-sm" onclick="metaSetPrompt()">${ico('plus')} Definir meta mensal</button></div>`}
   </div>`;
