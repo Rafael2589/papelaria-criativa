@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v02/12-B',
+  versao: 'v02/12-C',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -571,10 +571,11 @@ svg.gfx{width:auto;height:auto;max-width:100%}
 .meta-trilho .ritmo{position:absolute;top:-6px;bottom:-6px;width:3px;margin-left:-1.5px;background:var(--ink);border-radius:2px;box-shadow:0 0 0 2px var(--surface,#fff);z-index:2}
 .meta-trilho .ritmo::after{content:'';position:absolute;left:-3.5px;top:-6px;width:10px;height:10px;border-radius:99px;background:var(--ink);box-shadow:0 0 0 2px var(--surface,#fff)}
 .meta-trilho .ritmo-lb{position:absolute;bottom:calc(100% + 13px);white-space:nowrap;font-size:11px;font-weight:700;line-height:1.2;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:2px 7px;z-index:3}
-.meta-trilho .ritmo-lb .tnum{font-weight:800}
+.meta-trilho .ritmo-lb .tnum{font-weight:800} .meta-trilho .ritmo-lb .df{font-weight:800}
 .meta-trilho.com-pino{margin-top:38px}
 .meta-trilho .fill.hoje{opacity:.38}
 .meta-leg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap} .meta-leg i{display:inline-block;width:14px;height:8px;border-radius:99px}
+@media(max-width:760px){ .meta-trilho .ritmo-lb .df{display:block} .meta-trilho .ritmo-lb .df .sp{display:none} .meta-trilho.com-pino{margin-top:64px} }
 /* ===== TRAVA DE SINCRONIZAÇÃO (cortina da abertura) ===== */
 #sync-gate{position:fixed;inset:0;z-index:3000;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.72);backdrop-filter:blur(3px)}
 #sync-gate .sg-box{background:var(--surface);color:var(--text);border-radius:14px;padding:28px 30px;max-width:460px;width:calc(100% - 32px);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)}
@@ -3647,7 +3648,7 @@ function metaMesCard(){
       ${hojeUtil&&fatHoje>0?`<div class="fill hoje" style="width:${pct.toFixed(2)}%;background:${cor}"></div><div class="fill" style="width:${pctFechado.toFixed(2)}%;background:${cor}${fatFechado>0?'':';min-width:0'}"></div>`
         :`<div class="fill" style="width:${pct.toFixed(2)}%;background:${cor}"></div>`}
       ${temPino?`<div class="ritmo" style="left:${pctRitmo.toFixed(2)}%"></div>
-      <div class="ritmo-lb" style="${pctRitmo>75?`right:${(100-pctRitmo).toFixed(2)}%;transform:translateX(14px)`:(pctRitmo<25?`left:${pctRitmo.toFixed(2)}%;transform:translateX(-14px)`:`left:${pctRitmo.toFixed(2)}%;transform:translateX(-50%)`)}">ritmo ${hojeUtil?'até hoje':'da meta'}: <span class="tnum">${BRL(esperadoHoje)}</span></div>`:''}
+      <div class="ritmo-lb" style="${pctRitmo>75?`right:${(100-pctRitmo).toFixed(2)}%;transform:translateX(14px)`:(pctRitmo<25?`left:${pctRitmo.toFixed(2)}%;transform:translateX(-14px)`:`left:${pctRitmo.toFixed(2)}%;transform:translateX(-50%)`)}">ritmo ${hojeUtil?'até hoje':'da meta'}: <span class="tnum">${BRL(esperadoHoje)}</span><span class="df" style="color:${N.difHoje>=0?'var(--pos)':'var(--neg)'}"><span class="sp"> · </span><span class="tnum">${BRL(Math.abs(N.difHoje))}</span> ${N.difHoje>=0?'à frente':'atrás'}</span></div>`:''}
     </div>
     <div class="t-mut" style="font-size:12px;display:flex;justify-content:space-between;gap:6px 14px;flex-wrap:wrap">
       <span>${temPino
