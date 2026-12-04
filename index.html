@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v02/12-C',
+  versao: 'v04/12-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -10078,6 +10078,8 @@ function prodForm(id, prefill){ const p=id?DB.get('produtos',id):(prefill||{});
     usoConsumo: !!p.usoConsumo,
     lote: !!p.controleLote, validade: !!p.controleValidade, embalagem: !!p.embalagemVenda, relacionados:(p.produtosRelacionados||[]).slice(),
     lotes:(Array.isArray(p.lotes)&&p.lotes.length?p.lotes.map(l=>({lote:l.lote||'',qtd:(l.qtd!=null?l.qtd:'')})):(p.lote?[{lote:p.lote,qtd:(p.estoque!=null?p.estoque:'')}]:[])), tab:'geral' };
+  // v04/12-A: guarda como o produto estava quando a ficha abriu — ao salvar, só vai o que a pessoa mudou (ver saveProd)
+  try{ PF._snap=null; if(id && p){ const sn={}; Object.keys(p).forEach(k=>{ const v=p[k]; sn[k]=(v && typeof v==='object')?JSON.parse(JSON.stringify(v)):v; }); PF._snap=sn; } }catch(e){ PF._snap=null; }
   const cats=catProdNomes();
   const uns=unidadesList();
   const margem = p.preco&&p.custo ? (((p.preco-p.custo)/p.preco)*100).toFixed(1) : '';
@@ -10463,9 +10465,16 @@ function saveProd(id){
     cor: (id&&DB.get('produtos',id)?DB.get('produtos',id).cor:null)||colorFor(cat) };
   Object.keys(data).forEach(k=>{ if(data[k]===undefined) delete data[k]; });
   let savedId=id;
-  if(id){ try{ const _old=DB.get('produtos',id)||{}; const _pa=+_old.preco||0, _pn=+data.preco||0; if(Math.abs(_pa-_pn)>0.004) logAcao('Preço alterado', (data.nome||'')+(data.sku?(' · SKU '+data.sku):'')+': '+BRL(_pa)+' → '+BRL(_pn), id);
-      const _ca=+_old.custo||0, _cn=+data.custo||0; if(Math.abs(_ca-_cn)>0.004) logAcao('Custo alterado', (data.nome||'')+': '+BRL(_ca)+' → '+BRL(_cn), id); }catch(e){window.__es&&__es(e)}
-    DB.update('produtos',id,data); toast('Produto atualizado','ok'); }
+  /* v04/12-A — A FICHA SÓ GRAVA O QUE FOI MUDADO NELA. Antes, salvar regravava TODOS os campos com o que a ficha mostrava
+     quando foi aberta: com a ficha aberta alguns minutos, o estoque voltava ao valor antigo (apagando vendas feitas no meio-tempo)
+     e um código de barras ou preço cadastrado em OUTRO computador nesse intervalo era apagado. Agora o que não foi tocado na
+     ficha fica como está na base (que já pode ter a alteração do outro computador). */
+  let patch=data;
+  if(id){ try{ const S=PF && PF._snap; if(S && S.id===id){ const nz=x=>(x==null||x===''||x===0||x===false||(Array.isArray(x)&&!x.length))?'':(typeof x==='object'?JSON.stringify(x):String(x));
+        patch={}; Object.keys(data).forEach(k=>{ if(nz(data[k])!==nz(S[k])) patch[k]=data[k]; }); } }catch(e){ patch=data; } }
+  if(id){ try{ const _old=DB.get('produtos',id)||{}; const _pa=+_old.preco||0, _pn=('preco' in patch)?(+patch.preco||0):_pa; if(Math.abs(_pa-_pn)>0.004) logAcao('Preço alterado', (data.nome||'')+(data.sku?(' · SKU '+data.sku):'')+': '+BRL(_pa)+' → '+BRL(_pn), id);
+      const _ca=+_old.custo||0, _cn=('custo' in patch)?(+patch.custo||0):_ca; if(Math.abs(_ca-_cn)>0.004) logAcao('Custo alterado', (data.nome||'')+': '+BRL(_ca)+' → '+BRL(_cn), id); }catch(e){window.__es&&__es(e)}
+    if(Object.keys(patch).length) DB.update('produtos',id,patch); toast('Produto atualizado','ok'); }
   else{ if(!data.sku) data.sku='P'+Math.floor(1000+Math.random()*9000); const np=DB.insert('produtos',data); savedId=np.id; toast('Produto cadastrado','ok'); }
   closeModal();
   if(typeof PROD_AFTER_SAVE==='function'){ const cb=PROD_AFTER_SAVE; PROD_AFTER_SAVE=null; cb(savedId); return; }
@@ -31887,6 +31896,7 @@ function dispHeartbeat(forcar){ try{
     const rec={ nome:eu.nome, usuario:(CURRENT_USER.nome||CURRENT_USER.username||''), versao:APP_VERSAO,
       visto:new Date().toISOString(), leitura:dispLer('leitura'), envio:dispLer('envio'), pendentes:dispPendentes(true),
       endereco:((typeof location!=='undefined'&&location.host)||'') };
+    try{ const _as=prodAssinatura(); rec.prodN=_as.n; rec.prodCb=_as.cb; rec.prodH=_as.h; const _ci=nuvemConfProdInfo(); rec.confProd=(_ci&&_ci.quando)||''; rec.confProdIgualados=_ci?((+_ci.corrigidos||0)+(+_ci.faltavam||0)):0; }catch(e){window.__es&&__es(e)}   // v04/12-A
     if(DB.get('dispositivos',eu.id)) DB.update('dispositivos',eu.id,rec); else DB.insert('dispositivos',Object.assign({id:eu.id},rec));
     return true; }catch(e){ return false; } }
 /* marca quando este computador leu/enviou com sucesso (sem mexer na lógica da sincronização) */
@@ -31897,6 +31907,153 @@ function dispHeartbeat(forcar){ try{
     try{ if(r && r.ok && !r.teste) dispMarcar('envio'); }catch(e){window.__es&&__es(e)} return r; };
 }catch(e){window.__es&&__es(e)} })();
 if(typeof setInterval!=='undefined') setInterval(function(){ dispHeartbeat(false); }, 60000);
+/* ======================================================================================
+   v04/12-A — TODOS OS COMPUTADORES COM O MESMO CADASTRO DE PRODUTOS
+   A sincronização normal compara só a DATA de alteração de cada registro. Se dois computadores
+   ficam com o mesmo produto em versões diferentes e a mesma data (ou se uma leitura deixa de ser
+   aplicada por qualquer motivo), a diferença nunca mais é percebida: um computador mostra o código
+   de barras e o outro não. Aqui cada computador confere o CONTEÚDO do seu cadastro de produtos com
+   a nuvem (código de barras, códigos adicionais, nome, código, preços, custo, situação, unidade,
+   NCM e estoque) e se iguala a ela — sem depender da data. O que este computador ainda não enviou
+   nunca é desfeito: fica de fora e segue pelo envio normal. Cada computador também informa, na lista
+   "Computadores da loja", quantos produtos e quantos códigos de barras ele tem, para a diferença
+   aparecer na tela em vez de ser descoberta no balcão.
+   ====================================================================================== */
+const V3_CONF_PROD_MS=3*3600*1000;        // cada computador confere sozinho de 3 em 3 horas
+const V3_CONF_PROD_MIN_MS=20*60*1000;     // …ou antes, se outro computador ligado informar um cadastro diferente (no máximo 1 vez a cada 20 min)
+const CONF_PROD_CAMPOS=[['cb','codigoBarras','t','Código de barras'],['ad','codigosBarrasAdic','l','Códigos de barras adicionais'],['nm','nome','t','Nome'],['sk','sku','t','Código'],
+  ['pr','preco','n','Preço de venda'],['pp','precoPromo','n','Preço promocional'],['pa','precoAtacado','n','Preço de atacado'],['cu','custo','n','Custo'],
+  ['st','situacao','s','Situação'],['un','unidade','t','Unidade'],['nc','ncm','t','NCM'],['es','estoque','n','Estoque']];
+const CONF_PROD_SEL='id,del,mod,'+CONF_PROD_CAMPOS.map(c=>c[0]+':dados->'+(c[2]==='l'?'':'>')+c[1]).join(',');
+function confProdNorm(tipo, v){
+  if(tipo==='n'){ const n=+v; return isFinite(n)?String(Math.round(n*10000)/10000):'0'; }
+  if(tipo==='l'){ let a=v; if(typeof a==='string'){ try{ a=JSON.parse(a); }catch(e){ a=[]; } } return (Array.isArray(a)?a:[]).map(x=>((x==null?'':x)+'').trim()).filter(Boolean).sort().join(', '); }
+  const t=((v==null?'':v)+'').trim(); return (tipo==='s')?(t||'ativo'):t; }
+/* Assinatura do cadastro deste computador: quantos produtos, quantos com código de barras e um resumo dos códigos. */
+let _prodAssin={rev:-1, t:0, v:null};
+function prodAssinatura(){ try{
+    if(_prodAssin.v && _prodAssin.rev===(DB._rev||0)) return _prodAssin.v;
+    if(_prodAssin.v && (Date.now()-_prodAssin.t)<60000) return _prodAssin.v;      // base mudando a todo instante (vendas): no máx. 1 conta por minuto
+    const P=DB.all('produtos'); let n=0, cb=0; const L=[];
+    for(let i=0;i<P.length;i++){ const p=P[i]; if(!p || p.id==null) continue; n++;
+      const t=confProdNorm('t',p.codigoBarras)+'|'+confProdNorm('l',p.codigosBarrasAdic); if(t!=='|'){ cb++; L.push(p.id+'='+t); } }
+    L.sort(); const v={ n, cb, h:nuvemHashStr(L.join(';')).toString(36) };
+    _prodAssin={rev:(DB._rev||0), t:Date.now(), v}; return v;
+  }catch(e){ return {n:0, cb:0, h:''}; } }
+function nuvemConfProdInfo(){ try{ return JSON.parse(localStorage.getItem(LSK('conf_prod'))||'null'); }catch(e){ return null; } }
+function nuvemConfProdRel(){ try{ const r=JSON.parse(localStorage.getItem(LSK('conf_prod_rel'))||'[]'); return Array.isArray(r)?r:[]; }catch(e){ return []; } }
+/* Outro computador LIGADO AGORA informou um cadastro de produtos diferente do deste? */
+function dispCadastroDiferente(){ try{ const eu=dispEste(); const m=prodAssinatura(); if(!m.h) return false;
+    return DB.all('dispositivos').some(d=>d && d.id && d.id!==eu.id && d.prodH && dispMinDesde(d.visto)<=30 && (d.prodH!==m.h || (+d.prodN||0)!==m.n)); }catch(e){ return false; } }
+async function nuvemConfProdutos(motivo){
+  if(window._v3ConfProdEmCurso) return {ok:false, motivo:'já está conferindo'};
+  if(typeof CURRENT_USER==='undefined' || !CURRENT_USER) return {ok:false, motivo:'sem login'};
+  if(typeof _nuvemOffline!=='undefined' && _nuvemOffline) return {ok:false, motivo:'este computador está no modo sem nuvem'};
+  if(window.__abaPausada || nuvemPausado() || !nuvemV3On() || !nuvemV3Cfg().migrado) return {ok:false, motivo:'sincronização parada neste computador'};
+  if(typeof NUVEM_LOADING!=='undefined' && NUVEM_LOADING) return {ok:false, motivo:'carregando'};
+  const sb=nuvemClient(); if(!sb) return {ok:false, motivo:'sem conexão com a nuvem'};
+  window._v3ConfProdEmCurso=true; const t0=Date.now();
+  try{
+    const tenant=nuvemTenant(); const nuv=[]; let ult=null, pag=0;
+    // 1) lê da nuvem só os campos conferidos (leve: não traz o cadastro inteiro)
+    while(pag<400){ pag++;
+      let q=sb.from('acervo_reg').select(CONF_PROD_SEL).eq('tenant',tenant).eq('col','produtos'); if(ult!==null) q=q.gt('id',ult);
+      const res=await nuvemComTimeout(q.order('id',{ascending:true}).limit(V3_LOTE_LEITURA), 25000);
+      if(res.error) return {ok:false, motivo:res.error.message||'falha na leitura'};
+      const L=res.data||[]; for(let j=0;j<L.length;j++) nuv.push(L[j]);
+      if(L.length<V3_LOTE_LEITURA) break; ult=L[L.length-1].id; await new Promise(r=>setTimeout(r,120)); }   // respiro entre páginas
+    const vivos=nuv.filter(r=>r && r.id!=null && !r.del).length;
+    if(!vivos) return {ok:false, motivo:'a nuvem não devolveu nenhum produto'};
+    // 2) compara com o que este computador tem
+    const pendDe=()=>{ const s=new Set(); try{ nuvemV3Pendentes(nuvemV3Cfg().envio).forEach(l=>{ if(l.col==='produtos') s.add(String(l.id)); }); }catch(e){} return s; };
+    const ixDe=arr=>{ const m=new Map(); for(let i=0;i<arr.length;i++){ const x=arr[i]; if(x && x.id!=null && !m.has(String(x.id))) m.set(String(x.id), i); } return m; };
+    let d=DB._load(); let arr=Array.isArray(d.produtos)?d.produtos:(d.produtos=[]); let ix=ixDe(arr); let pend=pendDe();
+    const del=(((d._meta||{}).del)||{}).produtos||{}; const naNuvem=new Set();
+    const buscar=[]; const plano=new Map(); let iguais=0, pendentes=0, maisNovoAqui=0;
+    nuv.forEach(r=>{ if(!r || r.id==null) return; const id=String(r.id); naNuvem.add(id); if(r.del) return;
+      const i=ix.get(id);
+      if(i===undefined){ if(del[id]) return; buscar.push(id); plano.set(id,{id, nome:r.nm||'', sku:r.sk||'', tipo:'faltava', campos:[]}); return; }
+      const p=arr[i]; const difs=[]; CONF_PROD_CAMPOS.forEach(c=>{ const a=confProdNorm(c[2], p[c[1]]), b=confProdNorm(c[2], r[c[0]]); if(a!==b) difs.push({c:c[3], a, n:b}); });
+      if(!difs.length){ iguais++; return; }
+      if(pend.has(id)){ pendentes++; return; }                        // alteração feita aqui e ainda a caminho da nuvem: não mexe
+      if(nuvemTs(p._mod)>nuvemTs(r.mod)){ maisNovoAqui++; return; }   // este computador tem versão mais nova: é assunto do envio/reparo, não daqui
+      buscar.push(id); plano.set(id,{id, nome:p.nome||r.nm||'', sku:p.sku||r.sk||'', tipo:'diferente', campos:difs}); });
+    let soAqui=0; arr.forEach(x=>{ if(x && x.id!=null && !naNuvem.has(String(x.id)) && !pend.has(String(x.id))) soAqui++; });
+    // 3) busca a versão completa do que está diferente e põe no lugar
+    let corrigidos=0, faltavam=0; const feitos=[];
+    if(buscar.length){ const got=[];
+      for(let i=0;i<buscar.length;i+=V3_LEVE_LOTE_IDS){ const ch=buscar.slice(i,i+V3_LEVE_LOTE_IDS);
+        const res=await nuvemComTimeout(sb.from('acervo_reg').select('col,id,dados,del,mod').eq('tenant',tenant).eq('col','produtos').in('id',ch), 20000);
+        if(res.error) return {ok:false, motivo:res.error.message||'falha na leitura'};
+        (res.data||[]).forEach(x=>got.push(x)); if(buscar.length>300) nuvemProgresso('Igualando o cadastro de produtos com a nuvem… '+NUM(Math.min(i+ch.length,buscar.length))+' de '+NUM(buscar.length)); }
+      if(window.__abaPausada) return {ok:false, motivo:'aba pausada'};
+      d=DB._load(); arr=Array.isArray(d.produtos)?d.produtos:(d.produtos=[]); ix=ixDe(arr); pend=pendDe();   // a base pode ter mudado enquanto lia a nuvem
+      const del2=(((d._meta||{}).del)||{}).produtos||{};
+      got.forEach(r=>{ try{ if(!r || r.del || !r.dados || r.dados.id==null) return; const id=String(r.id); const pl=plano.get(id); if(!pl) return;
+          if(pend.has(id) || del2[id]) return; const i=ix.get(id);
+          if(i!==undefined && nuvemTs(arr[i]._mod)>nuvemTs(r.mod)) return;                 // foi alterado aqui nesse meio-tempo
+          const novo=r.dados; novo._rx=nuvemTs(novo._mod);
+          if(i===undefined){ arr.push(novo); ix.set(id, arr.length-1); faltavam++; } else { arr[i]=novo; corrigidos++; }
+          try{ window._v3Vistos && window._v3Vistos.set(nuvemV3VistoChave(tenant,'produtos',id), String(r.mod)); }catch(e){}
+          feitos.push(pl); }catch(e){window.__es&&__es(e)} });
+      if(feitos.length) nuvemV3PersistApplied(feitos.length, {produtos:1}, new Date().toISOString()); }
+    const quando=new Date().toISOString();
+    const info={ quando, motivo:motivo||'', conferidos:vivos, iguais, corrigidos, faltavam, pendentes, maisNovoAqui, soAqui, ms:Date.now()-t0 };
+    try{ localStorage.setItem(LSK('conf_prod'), JSON.stringify(info)); }catch(e){window.__es&&__es(e)}
+    if(feitos.length){
+      try{ const ant=nuvemConfProdRel(); const novos=feitos.map(x=>({q:quando, id:x.id, nome:(''+x.nome).slice(0,70), sku:(''+x.sku).slice(0,24), tipo:x.tipo, campos:x.campos.slice(0,12).map(c=>({c:c.c, a:(''+c.a).slice(0,60), n:(''+c.n).slice(0,60)}))}));
+        localStorage.setItem(LSK('conf_prod_rel'), JSON.stringify(novos.concat(ant).slice(0,300))); }catch(e){window.__es&&__es(e)}
+      try{ const ex=feitos.slice(0,4).map(x=>(x.sku?(x.sku+' '):'')+(''+x.nome).slice(0,30)+(x.tipo==='faltava'?' (não existia aqui)':(' ('+x.campos.map(c=>c.c).slice(0,3).join(', ')+')'))).join(' · ');
+        logAcao('Cadastro de produtos igualado à nuvem', (corrigidos?(corrigidos+' produto(s) deste computador estavam diferentes da nuvem'):'')+(corrigidos&&faltavam?' e ':'')+(faltavam?(faltavam+' não existia(m) aqui'):'')+' — ex.: '+ex); }catch(e){window.__es&&__es(e)}
+      try{ toast('Cadastro de produtos conferido com a nuvem: '+NUM(feitos.length)+' produto(s) deste computador estavam diferentes e foram igualados. Veja a lista em Sistema › Nuvem › Computadores da loja.','ok'); }catch(e){}
+      try{ _prodAssin.v=null; }catch(e){} }
+    try{ dispHeartbeat(true); if(feitos.length) nuvemSalvarAgendado(); }catch(e){window.__es&&__es(e)}
+    return Object.assign({ok:true}, info);
+  }catch(e){ return {ok:false, motivo:(e&&e.message)||''+e}; }
+  finally{ window._v3ConfProdEmCurso=false; }
+}
+/* Roda sozinha: 1 min depois de alguém entrar e depois a cada 3 h; antes disso só se outro computador ligado estiver diferente. */
+function nuvemConfProdTick(){ try{
+    if(MODO_TESTE || window._v3ConfProdEmCurso || typeof CURRENT_USER==='undefined' || !CURRENT_USER || !DB.__booted) return;
+    if(typeof _syncGateOn!=='undefined' && _syncGateOn) return;
+    if(!(typeof nuvemV3On==='function' && nuvemV3On() && nuvemV3Cfg().migrado)) return;
+    const inf=nuvemConfProdInfo(); const idade=Date.now()-((inf&&inf.quando)?nuvemTs(inf.quando):0);
+    let motivo='';
+    if(idade>V3_CONF_PROD_MS) motivo='automática';
+    else if(idade>V3_CONF_PROD_MIN_MS && dispCadastroDiferente()) motivo='outro computador informou um cadastro diferente';
+    if(!motivo) return;
+    nuvemConfProdutos(motivo).then(r=>{ try{ if(r && r.ok && (r.corrigidos||r.faltavam) && ['nuvem','saude','prod'].includes(STATE.route)) go(STATE.route); }catch(e){} }).catch(()=>{});
+  }catch(e){window.__es&&__es(e)} }
+if(typeof setInterval!=='undefined'){ try{ setTimeout(nuvemConfProdTick, 60000); setInterval(nuvemConfProdTick, 5*60*1000); }catch(e){} }
+/* Botão "Conferir produtos com a nuvem" (Computadores da loja). */
+async function nuvemConfProdManual(){
+  toast('Conferindo o cadastro de produtos deste computador com a nuvem…','ok');
+  const r=await nuvemConfProdutos('manual');
+  if(!r || !r.ok){ toast('Não consegui conferir agora'+((r&&r.motivo)?(' — '+r.motivo):'')+'. Tente de novo em instantes.','err'); return; }
+  const n=(r.corrigidos||0)+(r.faltavam||0);
+  if(!n) toast('Cadastro de produtos igual ao da nuvem: '+NUM(r.conferidos)+' produto(s) conferidos, nenhuma diferença'+(r.pendentes?(' ('+NUM(r.pendentes)+' alteração(ões) deste computador ainda subindo)'):'')+'.','ok');
+  try{ go(STATE.route); }catch(e){window.__es&&__es(e)}
+  if(n) nuvemConfProdRelModal(); }
+function nuvemConfProdRelModal(){ const R=nuvemConfProdRel(); const inf=nuvemConfProdInfo();
+  openModal(`<div class="modal-head"><h3>${ico('box')} Produtos que estavam diferentes neste computador</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div>
+   <div class="modal-body" style="max-height:70vh;overflow:auto">
+     <p class="t-mut" style="font-size:12.5px;margin:0 0 10px;line-height:1.5">Cada linha é um produto que <b>este computador</b> mostrava diferente da nuvem. A versão da nuvem (a mesma dos outros computadores) entrou no lugar. "Aqui estava" é o que este computador mostrava antes.${inf?` Última conferência: <b>${tempoRel(inf.quando)}</b> · ${NUM(inf.conferidos||0)} produto(s) conferidos.`:''}</p>
+     ${R.length?`<div class="tbl-wrap"><table style="font-size:12.5px"><thead><tr><th>Quando</th><th>Produto</th><th>O que estava diferente</th><th>Aqui estava</th><th>Na nuvem (agora aqui)</th></tr></thead><tbody>
+       ${R.map(x=>{ const cs=(x.campos||[]); const _d=new Date(x.q||''); const qd=isNaN(_d.getTime())?'':(fDate(ymd(_d))+' '+pad2(_d.getHours())+':'+pad2(_d.getMinutes()));
+         if(x.tipo==='faltava' || !cs.length) return `<tr><td class="tnum t-mut" style="white-space:nowrap">${esc(qd)}</td><td><b>${esc(x.nome||'')}</b><div class="t-mut" style="font-size:11px">${esc(x.sku||'')}</div></td><td colspan="3">Este produto <b>não existia</b> neste computador — veio da nuvem.</td></tr>`;
+         return cs.map((c,j)=>`<tr>${j===0?`<td rowspan="${cs.length}" class="tnum t-mut" style="white-space:nowrap">${esc(qd)}</td><td rowspan="${cs.length}"><b>${esc(x.nome||'')}</b><div class="t-mut" style="font-size:11px">${esc(x.sku||'')}</div></td>`:''}<td>${esc(c.c)}</td><td class="tnum" style="color:var(--neg)">${esc(c.a||'(vazio)')}</td><td class="tnum" style="color:var(--pos)">${esc(c.n||'(vazio)')}</td></tr>`).join(''); }).join('')}
+       </tbody></table></div>`:`<div class="empty" style="padding:22px">${ico('check')}<h4>Nenhuma diferença encontrada até agora</h4></div>`}
+   </div>
+   <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>`, true); }
+/* Coluna "Cadastro de produtos" da lista de computadores. */
+function dispCadastroCell(d){ const s=d._s||{}; const m=prodAssinatura();
+  if(s.este){ const inf=nuvemConfProdInfo(); const n=inf?((inf.corrigidos||0)+(inf.faltavam||0)):0;
+    return `<b class="tnum">${NUM(m.n)}</b> produtos · <b class="tnum">${NUM(m.cb)}</b> com cód. de barras<div class="t-mut" style="font-size:11px">${inf?`conferido com a nuvem ${esc(tempoRel(inf.quando))}${n?` · <a href="#" onclick="event.preventDefault();nuvemConfProdRelModal()">${NUM(n)} igualado(s)</a>`:' · tudo igual'}`:'ainda não conferido com a nuvem'}</div>`; }
+  if(!d.prodH) return `<span class="t-mut" title="Este computador ainda não informou o cadastro — ele passa a informar quando abrir a versão atual do sistema">—</span>`;
+  const igual=(d.prodH===m.h && (+d.prodN||0)===m.n);
+  const txt=`<span class="tnum">${NUM(+d.prodN||0)}</span> produtos · <span class="tnum">${NUM(+d.prodCb||0)}</span> com cód. de barras`;
+  if(!s.ativo) return `<span class="t-mut">${txt}</span><div class="t-mut" style="font-size:11px">na última vez que esteve ligado</div>`;
+  return `${txt}<div style="margin-top:2px">${igual?'<span class="tag pos" style="font-size:10px">igual a este computador</span>':`<span class="tag warn" style="font-size:10px" title="Pode ser um cadastro feito nos últimos minutos. Cada computador confere o cadastro com a nuvem sozinho e se iguala; para conferir já, use o botão &quot;Conferir produtos com a nuvem&quot; em cada um.">diferente deste computador</span>`}</div>`; }
 function tempoRel(iso){ if(!iso) return '—'; const t=new Date(iso).getTime(); if(isNaN(t)) return '—';
   const m=Math.round((Date.now()-t)/60000);
   if(m<2) return 'agora'; if(m<60) return 'há '+m+' min'; if(m<24*60) return 'há '+Math.round(m/60)+' h';
@@ -31916,19 +32073,21 @@ function dispLista(){ const L=DB.all('dispositivos').filter(d=>d && d.id && disp
 function dispProblemas(){ return dispLista().filter(d=>d._s.recente && (d._s.velho || d._s.preso)); }
 function dispTabelaHTML(){ const L=dispLista();
   if(!L.length) return `<p class="t-mut" style="font-size:12.5px;margin:6px 0 0">Nenhum computador registrado ainda — cada um aparece aqui depois de alguns minutos aberto e ligado à nuvem.</p>`;
-  return `<div class="tbl-wrap" style="margin-top:8px"><table style="font-size:12.5px"><thead><tr><th>Computador</th><th>Usuário</th><th>Versão</th><th>Falou com a nuvem</th><th class="t-right">Não enviados</th></tr></thead><tbody>
+  return `<div class="tbl-wrap" style="margin-top:8px"><table style="font-size:12.5px"><thead><tr><th>Computador</th><th>Usuário</th><th>Versão</th><th>Falou com a nuvem</th><th>Cadastro de produtos</th><th class="t-right">Não enviados</th></tr></thead><tbody>
     ${L.map(d=>{ const s=d._s; return `<tr>
       <td><b>${esc(d.nome||d.id)}</b>${s.este?' <span class="tag info" style="font-size:10px">este</span>':''}${d.endereco?`<div class="t-mut" style="font-size:11px">${esc(d.endereco)}</div>`:''}</td>
       <td>${esc(d.usuario||'—')}</td>
       <td>${s.velho?`<span class="tag neg" title="Este computador está com uma versão diferente da atual (${esc(APP_VERSAO)}) — recarregue a página nele (Ctrl+F5)">${esc(d.versao)} · desatualizado</span>`:`<span class="tag pos">${esc(d.versao||'—')}</span>`}</td>
       <td>${s.ativo?'<span style="color:var(--pos);font-weight:700">em dia</span> · ':''}${tempoRel(s.conversa)}</td>
+      <td style="white-space:nowrap">${dispCadastroCell(d)}</td>
       <td class="t-right">${(+d.pendentes||0)>0?`<span class="tag ${s.preso?'neg':'warn'}" title="${s.preso?'Lançamentos deste computador que não subiram e ele não fala com a nuvem há mais de 30 min':'Aguardando o próximo envio'}">${NUM(+d.pendentes||0)}</span>`:'<span class="t-mut">0</span>'}</td></tr>`; }).join('')}
     </tbody></table></div>`; }
 function dispCardHTML(W){ const eu=dispEste(); const prob=dispProblemas();
   return `<div class="card card-pad" style="${W||''};margin-bottom:14px;${prob.length?'border-left:4px solid var(--neg)':''}">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b style="font-size:14px">${ico('grid')} Computadores da loja</b>
-      <p class="t-mut" style="font-size:12.5px;margin-top:3px;line-height:1.5">Cada computador informa a versão que está rodando, quando falou com a nuvem e quanto ainda não enviou.${prob.length?` <b style="color:var(--neg)">${prob.length} computador(es) pedem atenção.</b>`:''}</p></div>
+      <p class="t-mut" style="font-size:12.5px;margin-top:3px;line-height:1.5">Cada computador informa a versão que está rodando, quando falou com a nuvem, quanto ainda não enviou e <b>o cadastro de produtos que ele tem</b> (todos devem mostrar o mesmo). Cada um confere o seu cadastro com a nuvem sozinho, de 3 em 3 horas, e se iguala a ela.${prob.length?` <b style="color:var(--neg)">${prob.length} computador(es) pedem atenção.</b>`:''}</p></div>
       <button class="btn btn-ghost btn-sm" onclick="dispRenomearModal()">${ico('edit')} Nome deste computador: ${esc(eu.nome)}</button>
+      <button class="btn btn-ghost btn-sm" onclick="nuvemConfProdManual()" title="Compara agora, produto a produto, o cadastro deste computador com o da nuvem e iguala o que estiver diferente">${ico('box')} Conferir produtos com a nuvem</button>
       <button class="btn btn-ghost btn-sm" onclick="dispHeartbeat(true);nuvemPushJa();setTimeout(()=>{try{go(STATE.route)}catch(e){window.__es&&__es(e)}},400)">${ico('dl')} Atualizar</button></div>
     ${dispTabelaHTML()}</div>`; }
 function dispRenomearModal(){ const eu=dispEste();
