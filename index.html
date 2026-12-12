@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v04/12-A',
+  versao: 'v11/12-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -1695,9 +1695,14 @@ function cbxEnhance(root){ try{ (root||document).querySelectorAll('input[list]')
     inp.setAttribute('data-list',id); inp.removeAttribute('list'); inp.setAttribute('autocomplete','off'); inp.classList.add('cbx-in'); }); }catch(e){window.__es&&__es(e)} }
 function cbxAbrir(inp, filtrar){ if(!inp || inp.disabled || inp.readOnly) return; _cbxAtivo=inp; const pop=cbxPop(); const ops=cbxOpcoes(inp);
   const q=filtrar?normTxt(inp.value||''):''; const atual=normTxt(inp.value||'');
-  let lista=ops; if(q){ lista=ops.filter(o=>normTxt(o.l+' '+o.v).indexOf(q)>=0); if(!lista.length) lista=ops; }   // nada bate: mostra todas (para não "sumir" a lista)
+  /* v11/12-A — campo de DIGITAÇÃO LIVRE (atributo data-cbx-livre): a lista é só sugestão do que já foi usado. Antes, num campo
+     assim sem nada cadastrado (ex.: Escola da lista escolar), aparecia "Nenhuma opção cadastrada — use o botão + ao lado", mas
+     não existe botão +: parecia que não dava para cadastrar. Agora a lista diz que é só digitar, e avisa quando o texto é novo. */
+  const livre=inp.getAttribute('data-cbx-livre'); const ehLivre=(livre!=null); let dig=(inp.value||'').trim(); try{ if(ehLivre && getComputedStyle(inp).textTransform==='uppercase') dig=dig.toUpperCase(); }catch(_){}
+  let lista=ops; if(q){ lista=ops.filter(o=>normTxt(o.l+' '+o.v).indexOf(q)>=0); if(!lista.length && !ehLivre) lista=ops; }   // nada bate: mostra todas (para não "sumir" a lista) — no campo livre, avisa que é novo
   lista=lista.slice(0,400);
-  pop.innerHTML=lista.length?lista.map((o,i)=>`<div class="cbx-it ${normTxt(o.v)===atual?'sel on':''}" data-i="${i}" onclick="cbxEscolher(${i})" title="${esc(o.l)}">${esc(o.l)}</div>`).join(''):'<div class="cbx-vazio">Nenhuma opção cadastrada — use o botão + ao lado para cadastrar.</div>';
+  pop.innerHTML=lista.length?lista.map((o,i)=>`<div class="cbx-it ${normTxt(o.v)===atual?'sel on':''}" data-i="${i}" onclick="cbxEscolher(${i})" title="${esc(o.l)}">${esc(o.l)}</div>`).join('')+((ehLivre && q && !lista.some(o=>normTxt(o.v)===atual))?`<div class="cbx-vazio" style="border-top:1px solid #e2e8f0">Não é nenhuma destas? Continue digitando — <b>${esc(dig)}</b> fica cadastrado ao salvar.</div>`:'')
+    :(ehLivre?`<div class="cbx-vazio">${(q && dig)?`<b>${esc(dig)}</b> é novo — fica cadastrado ao salvar.`:esc(livre||'Nada cadastrado ainda — é só digitar.')}</div>`:'<div class="cbx-vazio">Nenhuma opção cadastrada — use o botão + ao lado para cadastrar.</div>');
   pop._lista=lista; _cbxIdx=lista.findIndex(o=>normTxt(o.v)===atual);
   // Posição SEMPRE logo abaixo do campo. O sistema usa "zoom" no body (– 70% +): nos navegadores atuais o
   // getBoundingClientRect devolve pixels reais da tela, mas o "left/top" de um elemento dentro do body zoomado é
@@ -25510,8 +25515,8 @@ function listaFormHTML(){ const F=LISTAF; const escolas=[...new Set(DB.all('list
   return `<div class="modal-head"><h3>${ico('doc')} ${F.avulsa?'Lista trazida pelo cliente':(F.id?'Editar lista escolar':'Nova lista escolar')}</h3><button class="btn-icon btn-ghost" onclick="closeModal()">${ico('x')}</button></div>
    <div class="modal-body" style="max-height:74vh;overflow:auto">
      ${F.avulsa?`<p class="t-mut" style="font-size:12.5px;margin:0 0 8px">Cole (ou digite) a lista do cliente — um item por linha. Se quiser reaproveitar para outros alunos, preencha a escola e a série e marque <b>Salvar a lista</b>.</p>`:''}
-     <div class="field-row"><div class="field"><label>Escola${F.avulsa?'':' *'}</label><input list="lista-escolas" class="cad-upper" value="${esc(F.escola)}" oninput="LISTAF.escola=this.value" placeholder="Ex.: EMEF JOÃO DA SILVA"><datalist id="lista-escolas">${escolas.map(e=>`<option>${esc(e)}</option>`).join('')}</datalist></div>
-       <div class="field"><label>Série / turma${F.avulsa?'':' *'}</label><input value="${esc(F.serie)}" oninput="LISTAF.serie=this.value" placeholder="Ex.: 3º ano"></div>
+     <div class="field-row"><div class="field"><label>Escola${F.avulsa?'':' *'}</label><input id="lista-escola" list="lista-escolas" data-cbx-livre="Nenhuma escola cadastrada ainda — digite o nome da escola. Ela fica gravada quando a lista for salva e passa a aparecer aqui para as próximas listas." class="cad-upper" value="${esc(F.escola)}" oninput="LISTAF.escola=this.value" placeholder="Digite o nome da escola — ex.: EMEF JOÃO DA SILVA"><datalist id="lista-escolas">${escolas.map(e=>`<option>${esc(e)}</option>`).join('')}</datalist></div>
+       <div class="field"><label>Série / turma${F.avulsa?'':' *'}</label><input id="lista-serie" value="${esc(F.serie)}" oninput="LISTAF.serie=this.value" placeholder="Ex.: 3º ano"></div>
        <div class="field" style="max-width:110px"><label>Ano</label><input type="number" value="${F.ano}" oninput="LISTAF.ano=+this.value||LISTAF.ano"></div></div>
      <div class="card card-pad" style="margin:0 0 10px;background:#eff6ff;border:1px dashed #93c5fd;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
        <button class="btn btn-amber btn-sm" onclick="document.getElementById('lista-anexo').click()">${ico('dl')} Anexar PDF ou foto da lista</button>
@@ -25537,7 +25542,9 @@ function listaInterpretar(){ const txt=(document.getElementById('lista-texto')||
   let achou=0; linhas.forEach(x=>{ const s=listaSugerir(x.desc); if(s.econ||s.marca) achou++; LISTAF.itens.push({desc:x.desc, qtd:x.qtd, opcoes:[s.econ||null, s.marca||null], sel:0, _auto:{0:!!s.econ,1:!!s.marca}}); });
   LISTAF.texto=''; const ta=document.getElementById('lista-texto'); if(ta) ta.value='';
   listaFormItensRefresh(); toast(linhas.length+' item(ns) lidos · '+achou+' com produto encontrado'+(linhas.length-achou?(' · '+(linhas.length-achou)+' para conferir'):''), achou===linhas.length?'ok':'info'); }
-function listaSalvar(montar, opcao){ const F=LISTAF; if(!F) return; const itens=F.itens.filter(it=>(it.desc||'').trim()).map(it=>{ const o=listaOpc(it); return {desc:it.desc.trim().toUpperCase(),qtd:+it.qtd||1,opcoes:o.opcoes,sel:o.sel,econ:o.opcoes[0]||null,marca:o.opcoes[1]||null}; });
+function listaSalvar(montar, opcao){ const F=LISTAF; if(!F) return;
+  try{ const _e=document.getElementById('lista-escola'), _s=document.getElementById('lista-serie'); if(_e) F.escola=_e.value; if(_s) F.serie=_s.value; }catch(e){window.__es&&__es(e)}   // v11/12-A
+  const itens=F.itens.filter(it=>(it.desc||'').trim()).map(it=>{ const o=listaOpc(it); return {desc:it.desc.trim().toUpperCase(),qtd:+it.qtd||1,opcoes:o.opcoes,sel:o.sel,econ:o.opcoes[0]||null,marca:o.opcoes[1]||null}; });
   if(!itens.length){ toast('A lista está vazia','err'); return; }
   const salvar = !F.avulsa || ((document.getElementById('lista-salvar-av')||{}).checked);
   if(salvar && !F.avulsa && (!(F.escola||'').trim() || !(F.serie||'').trim())){ toast('Informe a escola e a série','err'); return; }
