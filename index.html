@@ -48,7 +48,7 @@ const CONFIG_EMPRESA = {
      Aparece no topo do menu e no rodapé das Configurações. Troque a cada publicação.
      MANTENHA O FORMATO 'vDD/MM-X' — é ele que o sistema usa para comparar as máquinas
      da loja e avisar quando alguma ficou para trás.                                  */
-  versao: 'v11/12-A',
+  versao: 'v14/12-A',
 
   /* 4) NUVEM (Supabase)  ------------------------------------------------------------
      Cole aqui a Project URL e a chave PUBLISHABLE do projeto Supabase DESTA empresa
@@ -36697,7 +36697,17 @@ function focusPayload(n){ const emp=DB._load().empresa||{}; const cli=n.clienteI
   });
   const somaBrutoAll=items.reduce((s,it)=>s+(+it.valor_bruto||0),0)||1;
   if(descTotal>0){ let acc=0;
-    items.forEach((it,idx)=>{ let d=idx===items.length-1?Math.round((descTotal-acc)*100)/100:Math.round(descTotal*((+it.valor_bruto||0)/somaBrutoAll)*100)/100; if(d<0)d=0; acc=Math.round((acc+d)*100)/100; it.valor_desconto=d; }); }
+    items.forEach((it,idx)=>{ let d=idx===items.length-1?Math.round((descTotal-acc)*100)/100:Math.round(descTotal*((+it.valor_bruto||0)/somaBrutoAll)*100)/100; if(d<0)d=0; acc=Math.round((acc+d)*100)/100; it.valor_desconto=d; });
+    /* v14/12-A: com desconto pequeno em muitos itens (ex.: R$ 0,02 em 4 itens), o arredondamento item a item somava MAIS que o desconto
+       (o último ficava negativo e era zerado) — a nota saía com total menor que o pagamento. Também podia sobrar para um item um
+       desconto maior que o valor dele. Nesses casos o desconto é repartido em centavos pelo maior resto, sem passar do valor do item. */
+    const _cT=Math.round(descTotal*100), _brs=items.map(it=>Math.round((+it.valor_bruto||0)*100)), _som=items.reduce((a,it)=>a+Math.round((+it.valor_desconto||0)*100),0);
+    if(_som!==_cT || items.some((it,i)=>Math.round((+it.valor_desconto||0)*100)>_brs[i])){
+      const _tot=_brs.reduce((a,b)=>a+b,0)||1; const _base=_brs.map(b=>Math.min(b, Math.floor(_cT*b/_tot))); let _falta=_cT-_base.reduce((a,b)=>a+b,0);
+      const _ord=_brs.map((b,i)=>({i, r:(_cT*b/_tot)-Math.floor(_cT*b/_tot)})).sort((x,y)=>(y.r-x.r)||(_brs[y.i]-_brs[x.i])||(x.i-y.i));
+      for(let g=0; _falta>0 && g<_ord.length*4; g++){ const k=_ord[g%_ord.length].i; if(_base[k]<_brs[k]){ _base[k]++; _falta--; } }
+      items.forEach((it,i)=>{ it.valor_desconto=_base[i]/100; }); } }
+  const descAplic=Math.round(items.reduce((a,it)=>a+Math.round((+it.valor_desconto||0)*100),0))/100;   // v14/12-A: o que de fato foi para os itens
   // FRETE: a SEFAZ exige que o total do frete (vFrete) seja igual à SOMA do frete POR ITEM. Sem
   // ratear por item, a nota é rejeitada (535 — "Total do Frete difere do somatório dos itens").
   // Distribui proporcional ao valor de cada item; o último item absorve o arredondamento.
@@ -36709,7 +36719,7 @@ function focusPayload(n){ const emp=DB._load().empresa||{}; const cli=n.clienteI
   const p={ natureza_operacao:n.natureza||'VENDA DE MERCADORIA', numero:((fiscalNumeracaoSistema() && n._numSistema && +n.numero>0)?+n.numero:undefined) /* Modo padrão: o FOCUS numera (sem colisão entre computadores). Com "Numeração enviada pelo sistema" ligada, vai o número do contador central da nuvem (v14/10-A). */, serie:(+n.serie||1), data_emissao: nfeDataEmissaoISO(), tipo_documento:1, finalidade_emissao:1,
     cnpj_emitente:(emp.cnpj||'').replace(/\D/g,''), presenca_comprador:1, modalidade_frete:frete>0?0:9, items:items };
   if(frete>0) p.valor_frete=freteRateado;          // total do frete = soma exata do frete por item (evita rejeição 535)
-  if(descTotal>0) p.valor_desconto=descTotal;      // desconto total (soma do rateio por item)
+  if(descAplic>0) p.valor_desconto=descAplic;      // desconto total = soma EXATA do rateio por item
   if(cli){ const doc=((cli.doc||cli.cpf_cnpj||cli.cnpj||cli.cpf||cli.documento||'')+'').replace(/\D/g,''); if(doc.length===14) p.cnpj_destinatario=doc; else if(doc.length===11) p.cpf_destinatario=doc;
     p.nome_destinatario=((cli.nome||n.clienteNome||'')+'').slice(0,60);
     if(cli.cep) p.cep_destinatario=(cli.cep+'').replace(/\D/g,'');
@@ -36741,7 +36751,7 @@ function focusPayload(n){ const emp=DB._load().empresa||{}; const cli=n.clienteI
   p.consumidor_final = (modelo==='65') ? 1 : (p.indicador_inscricao_estadual_destinatario===1 ? 0 : 1);
   // formas de pagamento (grupo pag — obrigatório na NFC-e; recomendado na NF-e 4.0)
   const somaBruto=items.reduce((s,it)=>s+(+it.valor_bruto||0),0);
-  const totalPag=Math.max(0, Math.round((somaBruto - descTotal + frete)*100)/100);
+  const totalPag=Math.max(0, Math.round((somaBruto - descAplic + frete)*100)/100);   // pagamento = total da nota (mesma conta dos itens)
   const fpTxt=n.formaPagamento||(v&&v.formaPagamento)||'';
   if(totalPag>0) p.formas_pagamento=[{ forma_pagamento: focusFormaPag(fpTxt), valor_pagamento: totalPag }];
   const _parcPay=nfeParcelasDe(n);
@@ -37539,6 +37549,8 @@ function rtPayloadSync(n, p){ try{ if(!rtCfg().ativo || !n || !n.id || !p) retur
     const rt={cbs:+p.cbs_valor_total||0, ibsUf:+p.ibs_uf_valor_total||0, ibsMun:+p.ibs_mun_valor_total||0, aliqCbs:a.cbs, aliqIbsUf:a.ibsUf, aliqIbsMun:a.ibsMun, base:+p.ibs_cbs_base_calculo||0};
     const o=n.rt||{}; if(o.cbs!==rt.cbs || o.ibsUf!==rt.ibsUf || o.ibsMun!==rt.ibsMun || o.base!==rt.base){ DB.update('notasFiscais', n.id, {rt}); } }catch(e){window.__es&&__es(e)} return p; }
 /* aplica o IBS/CBS oficial nos itens do payload de emissão (Focus NFe). Nunca impede a venda: classificação inválida cai na regra geral, com aviso. */
+function rtTotalNota(items, tributos, data){ let c=0; (items||[]).forEach(it=>{ c+=Math.round(((+it.valor_bruto||0)-(+it.valor_desconto||0)+(+it.valor_frete||0)+(+it.valor_seguro||0)+(+it.valor_outras_despesas||0))*100); });
+  const ano=+(((data||today())+'').slice(0,4))||0; if(ano>=2027) c+=Math.round((+tributos||0)*100); return Math.max(0,c)/100; }
 function rtAplicarPayload(p, items, itens, modelo){ const D=today(), M=+modelo||55, reg=rtRegime(), res=[], av=[];
   items.forEach((it,ix)=>{ const src=(itens&&itens[ix])||{}; const prod=src.produtoId?DB.get('produtos',src.produtoId):null; const nome=((it.descricao||'item')+'').slice(0,40);
     let c=rtClasseProd(prod,D); if(c.proprio && c.origem!=='produto') av.push('"'+nome+'": a classificação '+c.proprio+' não existe na tabela oficial — usada a '+c.cd);
@@ -37559,7 +37571,13 @@ function rtAplicarPayload(p, items, itens, modelo){ const D=today(), M=+modelo||
     else if(r.erros.length) av.push('"'+nome+'": '+r.erros[0]);
     res.push(r); });
   const t=RTC.totais(res);
-  p.ibs_cbs_base_calculo=t.vBC; p.cbs_valor_total=t.vCBS; p.ibs_uf_valor_total=t.vIBSUF; if(t.vIBSMun>0) p.ibs_mun_valor_total=t.vIBSMun; p.ibs_valor_total=t.vIBS; p.ibs_cbs_is_valor_total=t.total;
+  p.ibs_cbs_base_calculo=t.vBC; p.cbs_valor_total=t.vCBS; p.ibs_uf_valor_total=t.vIBSUF; if(t.vIBSMun>0) p.ibs_mun_valor_total=t.vIBSMun; p.ibs_valor_total=t.vIBS;
+  /* v14/12-A — "ibs_cbs_is_valor_total" é a tag vNFTot: o VALOR TOTAL DA NOTA considerando IBS/CBS/IS (NT 2025.002, W60), e não a soma
+     desses tributos. O sistema mandava só a soma (ex.: R$ 0,16 numa nota de R$ 14,75). Enquanto a SEFAZ não conferia, passava; quando
+     passou a comparar os pagamentos com esse total, toda nota foi recusada com "Ausência de troco quando o valor dos pagamentos
+     informados for maior que o total da nota". Regra: até 2026 o IBS e a CBS NÃO entram no total (vNFTot = total da nota);
+     a partir de 2027 somam por fora (total da nota + IBS + CBS + IS). */
+  p.ibs_cbs_is_valor_total=rtTotalNota(items, t.total, D);
   if(av.length){ try{ toast('IBS/CBS — '+av[0]+(av.length>1?(' (+'+(av.length-1)+' aviso(s))'):''),'warn'); }catch(e){} }
   return {itens:res, totais:t, avisos:av}; }
 /* ---------- formação de preço: carga projetada de IBS/CBS com a redução da classificação oficial ---------- */
